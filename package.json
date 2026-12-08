@@ -5,7 +5,9 @@
   "scripts": {
     "postinstall": "npx puppeteer browsers install chrome",
     "dev": "next dev",
-    "build": "prisma generate && prisma db push && next build",
+    "build": "prisma generate && next build",
+    "db:deploy": "prisma migrate deploy",
+    "db:push": "prisma db push",
     "start": "next start",
     "prod": "node server.js"
   },
@@ -74,6 +76,7 @@
   "devDependencies": {
     "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4.3.0",
+    "@tailwindcss/typography": "^0.5.20",
     "eslint": "^9",
     "eslint-config-next": "15.3.4",
     "tailwindcss": "^4.3.0",

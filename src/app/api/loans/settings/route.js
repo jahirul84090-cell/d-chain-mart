@@ -4,16 +4,10 @@
 
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { LOAN_SETTING_DEFAULTS } from "@/lib/loan-utils";
 
-const DEFAULTS = {
-  minDownPaymentPct: 0,
-  defaultInterest: 10,
-  defaultTenure: 3,
-  firstEmiDelayDays: 30,
-  gracePeriodDays: 3,
-  lateFee: 100,
-  isActive: true,
-};
+// Shared with the admin endpoint so the two cannot describe different terms.
+const DEFAULTS = LOAN_SETTING_DEFAULTS;
 
 export async function GET() {
   try {

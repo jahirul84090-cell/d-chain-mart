@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { PUBLIC_PRODUCT_DETAIL_SELECT } from "@/lib/productSelect";
 import { NextResponse } from "next/server";
 
 export async function GET(request) {
@@ -10,10 +11,15 @@ export async function GET(request) {
         name: true,
         slug: true,
         imageUrl: true,
+        // Unprojected, this relation returned whole Product rows — buyingPrice
+        // included — on an endpoint that src/middleware.js publishes to
+        // anonymous callers. There is no admin variant to serve here: the
+        // homepage category strip is the only consumer.
         products: {
           where: {
             isActive: true,
           },
+          select: PUBLIC_PRODUCT_DETAIL_SELECT,
           take: 20,
         },
       },

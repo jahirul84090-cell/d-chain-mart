@@ -9,6 +9,21 @@ if (!prisma) {
   throw new Error("Prisma client is not initialized");
 }
 
+function getAuthSecret() {
+  const secret = process.env.NEXTAUTH_SECRET;
+
+  // Falling back to a constant would sign every session with a value that
+  // lives in this repository, letting anyone mint a SUPER_ADMIN token.
+  // Refusing to boot is the safe outcome.
+  if (!secret) {
+    throw new Error(
+      "NEXTAUTH_SECRET is not set. Refusing to start with an insecure fallback secret."
+    );
+  }
+
+  return secret;
+}
+
 export const authOptions = {
   adapter: PrismaAdapter(prisma),
   providers: [
@@ -165,7 +180,8 @@ export const authOptions = {
       if (token.id) {
         const dbUser = await prisma.user.findUnique({
           where: { id: token.id },
-          select: { role: true, email: true, name: true },
+          // `image` is read below; without it here token.image was always "".
+          select: { role: true, email: true, name: true, image: true },
         });
 
         if (!dbUser) {
@@ -196,8 +212,9 @@ export const authOptions = {
     strategy: "jwt",
     maxAge: 30 * 24 * 60 * 60,
   },
-  secret: process.env.NEXTAUTH_SECRET || "fallback-secret", // Ensure this is set
-  debug: true,
+  secret: getAuthSecret(),
+  // Debug logging prints token and account internals; never in production.
+  debug: process.env.NODE_ENV !== "production",
 };
 
 export default NextAuth(authOptions);

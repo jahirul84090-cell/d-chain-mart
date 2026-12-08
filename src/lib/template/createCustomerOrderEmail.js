@@ -1,20 +1,22 @@
+import { escapeHtml, formatBdt } from "@/lib/format";
+
 export function createCustomerOrderEmail(order, user) {
   const orderItemsHtml = order.items
     .map(
       (item) => `
     <tr>
-      <td style="padding: 10px; border-bottom: 1px solid #eee;">${
+      <td style="padding: 10px; border-bottom: 1px solid #eee;">${escapeHtml(
         item.productSnapshot.name
-      }</td>
-      <td style="padding: 10px; border-bottom: 1px solid #eee; text-align: center;">${
-        item.quantity
-      }</td>
-      <td style="padding: 10px; border-bottom: 1px solid #eee; text-align: right;">$${item.pricePaid.toFixed(
-        2
       )}</td>
-      <td style="padding: 10px; border-bottom: 1px solid #eee; text-align: right;">$${(
+      <td style="padding: 10px; border-bottom: 1px solid #eee; text-align: center;">${Number(
+        item.quantity
+      )}</td>
+      <td style="padding: 10px; border-bottom: 1px solid #eee; text-align: right;">${formatBdt(
+        item.pricePaid
+      )}</td>
+      <td style="padding: 10px; border-bottom: 1px solid #eee; text-align: right;">${formatBdt(
         item.pricePaid * item.quantity
-      ).toFixed(2)}</td>
+      )}</td>
     </tr>
   `
     )
@@ -29,13 +31,13 @@ export function createCustomerOrderEmail(order, user) {
             <p style="margin: 5px 0 0; font-size: 16px;">Thank you for your purchase!</p>
           </div>
           <div style="padding: 25px;">
-            <p>Dear ${user.name},</p>
+            <p>Dear ${escapeHtml(user.name || "Customer")},</p>
             <p>Your order has been successfully placed. We will notify you once your items have shipped. Below is a summary of your order:</p>
 
             <div style="background-color: #f9f9f9; padding: 15px; border-radius: 6px;">
-              <p style="margin: 0;"><strong>Order Number:</strong> ${
+              <p style="margin: 0;"><strong>Order Number:</strong> ${escapeHtml(
                 order.id
-              }</p>
+              )}</p>
               <p style="margin: 5px 0 0;"><strong>Order Date:</strong> ${new Date().toLocaleDateString()}</p>
             </div>
 
@@ -56,20 +58,20 @@ export function createCustomerOrderEmail(order, user) {
             <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
               <tr>
                 <td style="padding: 5px 0; text-align: right;">Subtotal:</td>
-                <td style="padding: 5px 0; text-align: right; font-weight: bold;">$${(
+                <td style="padding: 5px 0; text-align: right; font-weight: bold;">${formatBdt(
                   order.orderTotal - order.deliveryFee
-                ).toFixed(2)}</td>
+                )}</td>
               </tr>
               <tr>
                 <td style="padding: 5px 0; text-align: right;">Delivery Fee:</td>
-                <td style="padding: 5px 0; text-align: right; font-weight: bold;">$${order.deliveryFee.toFixed(
-                  2
+                <td style="padding: 5px 0; text-align: right; font-weight: bold;">${formatBdt(
+                  order.deliveryFee
                 )}</td>
               </tr>
               <tr>
                 <td style="padding: 10px 0; text-align: right; font-size: 18px; border-top: 1px solid #ddd;"><strong>Grand Total:</strong></td>
-                <td style="padding: 10px 0; text-align: right; font-size: 18px; font-weight: bold; border-top: 1px solid #ddd;">$${order.orderTotal.toFixed(
-                  2
+                <td style="padding: 10px 0; text-align: right; font-size: 18px; font-weight: bold; border-top: 1px solid #ddd;">${formatBdt(
+                  order.orderTotal
                 )}</td>
               </tr>
             </table>
@@ -79,7 +81,7 @@ export function createCustomerOrderEmail(order, user) {
             </p>
           </div>
           <div style="background-color: #f1f1f1; padding: 15px; text-align: center; font-size: 12px; color: #888;">
-            &copy; ${new Date().getFullYear()} Your Company Name. All rights reserved.
+            &copy; ${new Date().getFullYear()} BD STORE. All rights reserved.
           </div>
         </div>
       </body>

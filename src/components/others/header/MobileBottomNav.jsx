@@ -20,14 +20,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { useCartWithSession } from "@/lib/cartStore";
-import { useWishlistWithSession } from "../Header";
+import { useWishlistWithSession } from "@/lib/wishlistStore";
 import AccountDropdownContent, {
   AvatarLetterFallback,
 } from "./AccountDropdownContent";
 
 const mobileNavItems = [
   { label: "Home", icon: Home, href: "/" },
-  { label: "shop", icon: Layers3, href: "/allproducts" },
+  { label: "Shop", icon: Layers3, href: "/allproducts" },
   { label: "Wishlist", icon: Heart, href: "/wishlist" },
   { label: "Cart", icon: ShoppingCart, href: "/cart" },
   { label: "Account", icon: User, href: "/profile" },
@@ -45,7 +45,7 @@ const MobileActionItem = ({ icon: Icon, label, href }) => {
         (pathname.length === href.length || pathname[href.length] === "/");
 
   const { data: session, status } = useSession();
-  const { cartItems } = useCartWithSession();
+  const { totalItems } = useCartWithSession();
   const { wishlist } = useWishlistWithSession();
 
   const [imageError, setImageError] = useState(false);
@@ -72,7 +72,8 @@ const MobileActionItem = ({ icon: Icon, label, href }) => {
   }, [status, isAccount]);
 
   if (href === "/cart") {
-    count = cartItems.length;
+    // Units, not lines: two of one product used to display "1".
+    count = totalItems;
   } else if (href === "/wishlist") {
     count = wishlist.length;
   } else if (isAccount) {
@@ -161,7 +162,11 @@ const MobileActionItem = ({ icon: Icon, label, href }) => {
 };
 
 const MobileBottomNav = () => (
-  <nav className="fixed bottom-0 left-0 right-0 z-[60] flex justify-between h-14 w-full border-t border-border bg-card md:hidden shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
+  <nav
+    aria-label="Primary"
+    className="fixed bottom-0 left-0 right-0 z-[60] flex w-full justify-between border-t border-border bg-card pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] md:hidden"
+    style={{ minHeight: "var(--bottom-nav-height)" }}
+  >
     {mobileNavItems.map((item) => (
       <MobileActionItem key={item.label} {...item} />
     ))}

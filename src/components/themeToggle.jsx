@@ -1,15 +1,34 @@
 "use client";
+
+import * as React from "react";
+import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 
-export default function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
+import { Button } from "@/components/ui/button";
+
+export default function ThemeToggle({ className }) {
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = React.useState(false);
+
+  // The server cannot know the visitor's stored preference, so the icon is
+  // only decided after hydration. Rendering it early causes a mismatch.
+  React.useEffect(() => setMounted(true), []);
+
+  const isDark = resolvedTheme === "dark";
 
   return (
-    <button
-      onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-      className="px-4 py-2 bg-primary text-primary-foreground rounded"
+    <Button
+      variant="ghost"
+      size="icon"
+      className={className}
+      aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+      onClick={() => setTheme(isDark ? "light" : "dark")}
     >
-      {theme === "dark" ? "🌞 Light Mode" : "🌙 Dark Mode"}
-    </button>
+      {mounted && isDark ? (
+        <Moon className="size-4" />
+      ) : (
+        <Sun className="size-4" />
+      )}
+    </Button>
   );
 }

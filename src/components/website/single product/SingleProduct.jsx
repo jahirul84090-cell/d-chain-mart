@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -23,8 +23,6 @@ import {
   ZoomIn,
   ChevronLeft,
   CreditCard,
-  Shield,
-  BadgeCheck,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import ImageModal from "@/components/others/Imagemodal";
@@ -33,10 +31,75 @@ import useWishlistStore from "@/lib/wishlistStore";
 import { useSession } from "next-auth/react";
 import { toast } from "react-toastify";
 import ReviewForm from "@/components/others/ReviewFrom";
+import {
+  SUPPORT_PHONE,
+  SUPPORT_HOURS,
+  HAS_SUPPORT_CONTACT,
+  whatsappProductLink,
+} from "@/lib/site-contact";
 
 /* ─── tiny helpers ─────────────────────────────────────────────────── */
 const priceFormatted = (n) =>
   typeof n === "number" ? n.toLocaleString("en-BD") : n;
+
+/**
+ * Category href.
+ *
+ * The fallback used to be `name.toLowerCase()`, which puts raw spaces in the URL
+ * for any multi-word category ("Home Appliances" -> /category/home appliances).
+ */
+const categoryHref = (category) =>
+  `/category/${
+    category?.slug ||
+    String(category?.name || "")
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+  }`;
+
+/* ─── Colour option ────────────────────────────────────────────────────
+ * Colours arrive as free text from a comma-separated admin field, so the list
+ * mixes real CSS colours ("red", "#0a3d62") with product language ("Navy Blue",
+ * "Off White"). The old control was a bare circle with
+ * `style={{ backgroundColor: color }}` and no label, which failed twice over: an
+ * unpaintable value rendered a transparent circle, and a genuinely white product
+ * rendered white-on-white against a `border-white` ring. Either way the customer
+ * got a row of blank circles with nothing to tell them apart.
+ *
+ * Two things fix it. The name is always shown, so the option is identifiable
+ * whatever the swatch does — and for clothing "Navy" vs "Royal Blue" is
+ * information a dot cannot carry anyway. And the dot keeps a class-based
+ * background: an invalid inline `background-color` is discarded by the browser,
+ * so the neutral fill and the ring stay visible underneath rather than
+ * collapsing to nothing.
+ *
+ * No feature detection is involved, which also keeps this identical on the
+ * server and after hydration.
+ */
+function ColorOption({ color, selected, onSelect }) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      aria-label={`Colour: ${color}`}
+      className={`inline-flex items-center gap-2 h-10 pl-2 pr-3.5 rounded-xl border text-sm font-medium transition-all ${
+        selected
+          ? "border-primary bg-primary/5 text-primary shadow-sm"
+          : "border-gray-200 bg-white text-gray-700 hover:border-gray-300"
+      }`}
+    >
+      <span
+        // bg-gray-100 is the fallback: it shows through whenever the inline
+        // value is not a colour the browser accepts.
+        className="w-5 h-5 rounded-full border border-black/10 bg-gray-100 shrink-0"
+        style={{ backgroundColor: color }}
+      />
+      {color}
+    </button>
+  );
+}
 const formatDate = (iso) => {
   try {
     return new Date(iso).toLocaleDateString("en-BD", {
@@ -112,6 +175,23 @@ export default function SingleProductDetail({ productData }) {
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
   const [modalIndex, setModalIndex] = useState(0);
 
+  /**
+   * Which set of images the lightbox is showing.
+   *
+   * The modal was always handed `allImages` — the product gallery — while the
+   * review thumbnails set `modalIndex` to a position within *their own* image
+   * list. Clicking the second photo on a review therefore opened product image
+   * #2, and a review with more photos than the gallery opened nothing at all.
+   * The source has to travel with the index.
+   */
+  const [modalImages, setModalImages] = useState([]);
+
+  const openLightbox = useCallback((images, index) => {
+    setModalImages(images);
+    setModalIndex(index);
+    setIsImageModalOpen(true);
+  }, []);
+
   /* variant state */
   const availableColors = (productData?.availableColors || "")
     .split(",")
@@ -148,6 +228,21 @@ export default function SingleProductDetail({ productData }) {
   const [reviewsToShow, setReviewsToShow] = useState(6);
   const [activeTab, setActiveTab] = useState("details");
 
+  /**
+   * The tab panel sits below the fold on most screens, so switching to the
+   * reviews tab from the rating row has to bring it into view — otherwise the
+   * click appears to do nothing.
+   */
+  const tabsRef = useRef(null);
+
+  const showReviews = useCallback(() => {
+    setActiveTab("reviews");
+    tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  /** Prefilled with the product name, so support opens with context. */
+  const whatsappLink = whatsappProductLink(productData?.name);
+
   // rating distribution
   const ratingDist = [5, 4, 3, 2, 1].map((n) => ({
     label: n,
@@ -165,7 +260,12 @@ export default function SingleProductDetail({ productData }) {
     if (availableSizes.length > 0 && !selectedSize) { toast.warn("Please select a size."); return; }
     if (availableColors.length > 0 && !selectedColor) { toast.warn("Please select a color."); return; }
     setIsAdding(true);
-    try { await addToCart(productData.id, 1, selectedSize, selectedColor); }
+    try { await addToCart(productData.id, 1, selectedSize, selectedColor, {
+      name: productData.name,
+      price: productData.price,
+      image: productData.mainImage,
+      slug: productData.slug,
+    }); }
     catch { toast.error("Failed to add to cart."); }
     finally { setIsAdding(false); }
   };
@@ -208,8 +308,15 @@ export default function SingleProductDetail({ productData }) {
     (e) => {
       if (e.key === "ArrowLeft") setActiveImg((p) => Math.max(0, p - 1));
       if (e.key === "ArrowRight") setActiveImg((p) => Math.min(allImages.length - 1, p + 1));
+
+      // The container carries role="button", so a keyboard user expects Enter
+      // and Space to do what a click does — open the lightbox.
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openLightbox(allImages, activeImg);
+      }
     },
-    [allImages.length]
+    [allImages, activeImg, openLightbox]
   );
 
   /* ══ RENDER ══ */
@@ -226,7 +333,7 @@ export default function SingleProductDetail({ productData }) {
             {productData.category?.name && (
               <>
                 <Link
-                  href={`/category/${productData.category.slug || productData.category.name.toLowerCase()}`}
+                  href={categoryHref(productData.category)}
                   className="hover:text-primary transition-colors"
                 >
                   {productData.category.name}
@@ -245,16 +352,26 @@ export default function SingleProductDetail({ productData }) {
       <div className="container mx-auto px-4 py-6 lg:py-10">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
 
-          {/* ════ LEFT: Gallery ════ */}
-          <div className="lg:col-span-6 xl:col-span-5">
+          {/* ════ LEFT: Gallery ════
+              The gallery *grows* with the viewport. It used to be
+              `xl:col-span-5` against a `xl:col-span-7` buy panel, so the product
+              photo shrank as the screen got wider while the panel stretched to
+              ~700px — a full-width Add to Cart button and short text lines
+              adrift in whitespace. */}
+          <div className="lg:col-span-6 xl:col-span-7">
             <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm">
               {/* Main image */}
+              {/* role/tabIndex make this keyboard-reachable; the focus ring is
+                  what makes that reachability visible. Without it the element
+                  took focus silently and the arrow-key navigation announced in
+                  aria-label was undiscoverable. */}
               <div
-                className="relative w-full aspect-square overflow-hidden cursor-zoom-in group"
-                onClick={() => { setModalIndex(activeImg); setIsImageModalOpen(true); }}
+                className="relative w-full aspect-square overflow-hidden cursor-zoom-in group outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+                onClick={() => openLightbox(allImages, activeImg)}
                 onKeyDown={handleKeyGallery}
+                role="button"
                 tabIndex={0}
-                aria-label="Product image, press arrow keys to navigate"
+                aria-label="Product image. Press arrow keys to change image, Enter to zoom."
               >
                 {allImages[activeImg] ? (
                   <Image
@@ -315,70 +432,89 @@ export default function SingleProductDetail({ productData }) {
 
               {/* Thumbnails */}
               {allImages.length > 1 && (
-                <div className="flex gap-2 p-3 border-t border-gray-50 overflow-x-auto">
+                <div className="flex gap-2 p-3 border-t border-gray-100 overflow-x-auto">
                   {allImages.map((url, idx) => (
                     <button
-                      key={idx}
+                      key={url || idx}
                       onClick={() => setActiveImg(idx)}
                       aria-label={`View image ${idx + 1}`}
-                      className={`relative shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 transition-all ${
+                      className={`relative shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 bg-white transition-all ${
                         activeImg === idx
                           ? "border-primary shadow-sm scale-105"
                           : "border-transparent opacity-60 hover:opacity-100 hover:border-gray-200"
                       }`}
                     >
-                      <Image src={url} alt={`thumb ${idx + 1}`} fill className="object-cover" sizes="64px" />
+                      {/* object-contain, matching the main image. With
+                          object-cover the thumbnail cropped what the main view
+                          letterboxes, so the two disagreed about the product. */}
+                      <Image src={url} alt={`thumb ${idx + 1}`} fill className="object-contain p-1" sizes="64px" />
                     </button>
                   ))}
                 </div>
               )}
             </div>
 
-            {/* Trust badges — desktop only */}
-            <div className="hidden lg:grid grid-cols-3 gap-3 mt-4">
-              {[
-                { icon: Shield, label: "Secure Payment", sub: "100% Protected" },
-                { icon: BadgeCheck, label: "Genuine Product", sub: "Quality Assured" },
-                { icon: RotateCcw, label: "Easy Returns", sub: "7 Day Policy" },
-              ].map(({ icon: Icon, label, sub }) => (
-                <div key={label} className="bg-white rounded-xl border border-gray-100 p-3 text-center shadow-sm">
-                  <Icon className="w-5 h-5 text-primary mx-auto mb-1.5" />
-                  <p className="text-xs font-semibold text-gray-800">{label}</p>
-                  <p className="text-[11px] text-gray-400">{sub}</p>
-                </div>
-              ))}
-            </div>
+            {/* The desktop-only trust badge row that used to sit here was a
+                near-duplicate of the delivery strip in the buy panel: both were
+                3-up icon cards, both visible at once on desktop, and both
+                promised a 7-day return. One statement of each promise carries
+                more weight than two competing ones. The delivery strip kept the
+                slot because it says something concrete about *this* order. */}
           </div>
 
           {/* ════ RIGHT: Purchase panel ════ */}
-          <div className="lg:col-span-6 xl:col-span-7">
+          {/* Sticky on desktop: the price, variant pickers and Add to Cart used
+              to scroll away as soon as the customer reached the details and
+              reviews, leaving no way to buy without scrolling back up.
+              `self-start` is required — a grid item is stretched to the row
+              height by default, and a full-height box has nothing to scroll
+              within, so `sticky` would silently do nothing. */}
+          <div className="lg:col-span-6 xl:col-span-5 lg:sticky lg:top-24 lg:self-start">
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 lg:p-7">
 
               {/* Category pill */}
               {productData.category?.name && (
                 <Link
-                  href={`/category/${productData.category.slug || productData.category.name.toLowerCase()}`}
+                  href={categoryHref(productData.category)}
                   className="inline-block text-xs font-semibold text-primary bg-primary/8 px-3 py-1 rounded-full mb-3 hover:bg-primary/15 transition-colors"
                 >
                   {productData.category.name}
                 </Link>
               )}
 
-              {/* Product name */}
-              <h1 className="text-xl lg:text-2xl font-bold text-gray-900 leading-snug">
+              {/* Product name — the largest element in the panel. It was
+                  text-xl/2xl while the review average further down was text-6xl,
+                  so the biggest thing on the page was a number, not the thing
+                  being sold. */}
+              <h1 className="text-2xl lg:text-3xl font-bold text-gray-900 leading-snug">
                 {productData.name}
               </h1>
 
-              {/* Rating row */}
-              <div className="flex items-center gap-3 mt-3">
-                <StarRow rating={parseFloat(averageRating)} />
-                <span className="text-sm font-semibold text-gray-800">{averageRating}</span>
-                <span className="text-sm text-gray-400">({reviewsCount} reviews)</span>
-                <span className="ml-auto text-xs text-gray-400">SKU: {productData.id?.toString().slice(-6)}</span>
-              </div>
+              {/* Rating row.
+                  The "SKU" that used to sit here was the last six characters of
+                  a UUID — not a stock code, not searchable by staff, and not
+                  quotable by a customer on the phone. Removed rather than
+                  reworded; when a real SKU column exists it belongs here. */}
+              {reviewsCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={showReviews}
+                  className="flex items-center gap-2 mt-3 group"
+                >
+                  <StarRow rating={parseFloat(averageRating)} />
+                  <span className="text-sm font-semibold text-gray-800">{averageRating}</span>
+                  <span className="text-sm text-gray-400 group-hover:text-primary group-hover:underline transition-colors">
+                    ({reviewsCount} {reviewsCount === 1 ? "review" : "reviews"})
+                  </span>
+                </button>
+              ) : (
+                <p className="mt-3 text-sm text-gray-400">No reviews yet</p>
+              )}
 
-              {/* Divider */}
-              <div className="border-t border-gray-50 my-4" />
+              {/* Divider. gray-50 (#f9fafb) on a white card is invisible, so the
+                  three section breaks in this panel did not render at all and
+                  price, variants and actions ran together as one block. */}
+              <div className="border-t border-gray-100 my-4" />
 
               {/* Price block */}
               <div className="flex items-end gap-3">
@@ -419,28 +555,24 @@ export default function SingleProductDetail({ productData }) {
                 </p>
               )}
 
-              <div className="border-t border-gray-50 my-5" />
+              <div className="border-t border-gray-100 my-5" />
 
               {/* Color selector */}
               {availableColors.length > 0 && (
                 <div className="mb-5">
                   <div className="flex items-center justify-between mb-2.5">
-                    <span className="text-sm font-semibold text-gray-800">Color</span>
-                    <span className="text-sm text-gray-400">{selectedColor || "—"}</span>
+                    <span className="text-sm font-semibold text-gray-800">Colour</span>
                   </div>
+                  {/* The selected value is no longer echoed on the right: each
+                      option now carries its own name, so repeating it was one
+                      more thing to read and one more thing to keep in sync. */}
                   <div className="flex gap-2 flex-wrap">
                     {availableColors.map((color) => (
-                      <button
+                      <ColorOption
                         key={color}
-                        onClick={() => setSelectedColor(color)}
-                        title={color}
-                        aria-label={`Select color ${color}`}
-                        className={`w-9 h-9 rounded-full border-2 transition-all shadow-sm hover:scale-110 ${
-                          selectedColor === color
-                            ? "ring-2 ring-offset-2 ring-primary border-white scale-110"
-                            : "border-white"
-                        }`}
-                        style={{ backgroundColor: color }}
+                        color={color}
+                        selected={selectedColor === color}
+                        onSelect={() => setSelectedColor(color)}
                       />
                     ))}
                   </div>
@@ -553,11 +685,11 @@ export default function SingleProductDetail({ productData }) {
 
               {!isLoggedIn && (
                 <p className="text-center mt-3 text-xs text-gray-400">
-                  <Link href="/login" className="text-primary font-medium hover:underline">Log in</Link> to add to cart or wishlist.
+                  <Link href="/auth/login" className="text-primary font-medium hover:underline">Log in</Link> to add to cart or wishlist.
                 </p>
               )}
 
-              <div className="border-t border-gray-50 my-5" />
+              <div className="border-t border-gray-100 my-5" />
 
               {/* Delivery / info strip */}
               <div className="grid grid-cols-3 gap-2 mb-5">
@@ -574,43 +706,80 @@ export default function SingleProductDetail({ productData }) {
                 ))}
               </div>
 
-              {/* EMI button */} 
-              {!isLoggedIn ? <>
-                <Button variant="outline" className="w-full disabled h-11 rounded-xl text-sm gap-2 mb-4 border-dashed">
-                  <CreditCard className="w-4 h-4" />
-                 Login to Apply for EMI / Loan
-                </Button>
-              </>:<><Link href={`/loans/apply?slug=${productData.slug}`}>
-                <Button variant="outline" className="w-full h-11 rounded-xl text-sm gap-2 mb-4 border-dashed">
+              {/* EMI / loan.
+                  Logged out, this used to render `className="… disabled …"` — the
+                  word `disabled` sitting in the class string rather than as a
+                  prop. The button was fully enabled, undimmed and wrapped in
+                  nothing, so it looked live and did nothing when clicked, at the
+                  exact moment a customer had decided to finance the purchase.
+                  It now goes to login and returns here afterwards. */}
+              <Button
+                asChild
+                variant="outline"
+                className="w-full h-11 rounded-xl text-sm gap-2 mb-4 border-dashed"
+              >
+                <Link
+                  href={
+                    isLoggedIn
+                      ? `/loans/apply?slug=${productData.slug}`
+                      : `/auth/login?callbackUrl=${encodeURIComponent(
+                          `/loans/apply?slug=${productData.slug}`
+                        )}`
+                  }
+                >
                   <CreditCard className="w-4 h-4" />
                   Apply for EMI / Loan
-                </Button>
-              </Link></>}
-              
+                </Link>
+              </Button>
 
-              {/* Support card */}
-              <div className="rounded-xl bg-gradient-to-r from-green-50 to-emerald-50 border border-green-100 p-4">
-                <p className="text-sm font-semibold text-gray-800">Need help?</p>
-                <p className="text-xs text-gray-500 mt-0.5">Support available 10 AM – 10 PM daily.</p>
-                <div className="grid grid-cols-2 gap-2 mt-3">
-                  <a href="tel:+8801XXXXXXXXX">
-                    <Button variant="outline" className="w-full h-10 rounded-xl text-xs gap-1.5 bg-white">
-                      <Phone className="w-3.5 h-3.5" /> Call Now
-                    </Button>
-                  </a>
-                  <a href="https://wa.me/8801XXXXXXXXX" target="_blank" rel="noopener noreferrer">
-                    <Button className="w-full h-10 rounded-xl text-xs gap-1.5 bg-green-500 hover:bg-green-600 text-white border-0">
-                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
-                    </Button>
-                  </a>
+              {/* Support card.
+                  Rendered only when a real number is configured. The numbers
+                  were hardcoded placeholders (tel:+8801XXXXXXXXX) — a customer
+                  who taps one gets a failed call and concludes the store is
+                  broken, which is strictly worse than not offering the button.
+                  See lib/site-contact.js. */}
+              {HAS_SUPPORT_CONTACT && (
+                <div className="rounded-xl bg-gradient-to-r from-green-50 to-emerald-50 border border-green-100 p-4">
+                  <p className="text-sm font-semibold text-gray-800">Need help?</p>
+                  <p className="text-xs text-gray-500 mt-0.5">{SUPPORT_HOURS}</p>
+                  <div
+                    className={`grid gap-2 mt-3 ${
+                      SUPPORT_PHONE && whatsappLink ? "grid-cols-2" : "grid-cols-1"
+                    }`}
+                  >
+                    {SUPPORT_PHONE && (
+                      <Button
+                        asChild
+                        variant="outline"
+                        className="w-full h-10 rounded-xl text-xs gap-1.5 bg-white"
+                      >
+                        <a href={`tel:${SUPPORT_PHONE}`}>
+                          <Phone className="w-3.5 h-3.5" /> Call Now
+                        </a>
+                      </Button>
+                    )}
+                    {whatsappLink && (
+                      <Button
+                        asChild
+                        className="w-full h-10 rounded-xl text-xs gap-1.5 bg-green-500 hover:bg-green-600 text-white border-0"
+                      >
+                        <a href={whatsappLink} target="_blank" rel="noopener noreferrer">
+                          <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                        </a>
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* ════ TABS: Details + Reviews ════ */}
-        <div className="mt-8 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+        <div
+          ref={tabsRef}
+          className="mt-8 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden scroll-mt-24"
+        >
           {/* Tab bar */}
           <div className="flex border-b border-gray-100">
             {[
@@ -653,9 +822,16 @@ export default function SingleProductDetail({ productData }) {
                   <div className="flex flex-col sm:flex-row gap-8 mb-8 pb-8 border-b border-gray-100">
                     {/* Big number */}
                     <div className="text-center sm:text-left">
-                      <div className="text-6xl font-extrabold text-gray-900 leading-none">{averageRating}</div>
-                      <StarRow rating={parseFloat(averageRating)} size="lg" />
-                      <p className="text-sm text-gray-400 mt-1">{reviewsCount} reviews</p>
+                      {/* text-4xl, not text-6xl. At 6xl this number was the
+                          largest thing on the entire page — larger than the
+                          product name and the price. */}
+                      <div className="text-4xl font-extrabold text-gray-900 leading-none">{averageRating}</div>
+                      <div className="mt-2">
+                        <StarRow rating={parseFloat(averageRating)} size="lg" />
+                      </div>
+                      <p className="text-sm text-gray-400 mt-1">
+                        {reviewsCount} {reviewsCount === 1 ? "review" : "reviews"}
+                      </p>
                     </div>
                     {/* Bars */}
                     <div className="flex-1 space-y-2">
@@ -672,7 +848,7 @@ export default function SingleProductDetail({ productData }) {
                 <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
                   {reviewsData.slice(0, reviewsToShow).map((review, idx) => (
                     <article
-                      key={idx}
+                      key={review.id || idx}
                       className="bg-gray-50 border border-gray-100 rounded-xl p-5 hover:border-gray-200 transition"
                     >
                       <div className="flex items-start gap-3">
@@ -705,8 +881,15 @@ export default function SingleProductDetail({ productData }) {
                         <div className="flex gap-2 mt-3 flex-wrap">
                           {review.images.slice(0, 4).map((imgObj, i) => (
                             <button
-                              key={i}
-                              onClick={() => { setModalIndex(i); setIsImageModalOpen(true); }}
+                              key={imgObj.url || i}
+                              // The reviewer's own photos, not the product
+                              // gallery — see openLightbox.
+                              onClick={() =>
+                                openLightbox(
+                                  review.images.map((img) => img.url).filter(Boolean),
+                                  i
+                                )
+                              }
                               className="relative w-16 h-16 rounded-lg overflow-hidden border border-gray-200 hover:border-primary transition"
                               aria-label={`Review image ${i + 1}`}
                             >
@@ -749,11 +932,78 @@ export default function SingleProductDetail({ productData }) {
         </div>
       </div>
 
+      {/* ════ Mobile sticky buy bar ════
+          On a phone the buy panel scrolls out of view after roughly a screen and
+          a half and never comes back — the customer reaches the reviews, decides
+          to buy, and has to scroll back up to do it. Desktop now keeps the panel
+          sticky; this is the same guarantee for mobile, where most of this
+          store's traffic is.
+
+          `lg:hidden` so it never doubles up with the sticky panel. The page gets
+          matching bottom padding below so the bar cannot cover the last of the
+          content. */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-gray-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0">
+            <div className="text-lg font-extrabold text-gray-900 leading-none">
+              ৳{priceFormatted(productData.price)}
+            </div>
+            {productData.oldPrice > 0 && (
+              <div className="text-xs text-gray-400 line-through mt-0.5">
+                ৳{priceFormatted(productData.oldPrice)}
+              </div>
+            )}
+          </div>
+
+          {productData.stockAmount <= 0 ? (
+            <Button disabled className="flex-1 h-12 rounded-xl opacity-60">
+              Sold Out
+            </Button>
+          ) : isInCart ? (
+            // Already in the basket: the useful action is no longer "add", it is
+            // "go and pay".
+            <Button asChild className="flex-1 h-12 rounded-xl gap-2">
+              <Link href="/checkout">
+                <ShoppingCart className="w-4 h-4" />
+                Checkout
+              </Link>
+            </Button>
+          ) : (
+            <Button
+              onClick={handleAddToCart}
+              disabled={addButtonDisabled}
+              className="flex-1 h-12 rounded-xl font-semibold gap-2 active:scale-[0.98] transition-transform"
+            >
+              {isAdding ? (
+                <><Loader2 className="w-4 h-4 animate-spin" /> Adding…</>
+              ) : (
+                <><ShoppingCart className="w-4 h-4" /> Add to Cart</>
+              )}
+            </Button>
+          )}
+
+          <button
+            onClick={handleToggleWishlist}
+            aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+            className={`w-12 h-12 shrink-0 rounded-xl border flex items-center justify-center transition-colors ${
+              isWishlisted
+                ? "bg-red-50 border-red-200 text-red-500"
+                : "bg-white border-gray-200 text-gray-500"
+            }`}
+          >
+            <Heart className={`w-5 h-5 ${isWishlisted ? "fill-current" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Clearance for the bar above. */}
+      <div className="lg:hidden h-20" aria-hidden="true" />
+
       {/* Image modal */}
       <ImageModal
         isOpen={isImageModalOpen}
         onClose={() => setIsImageModalOpen(false)}
-        images={allImages}
+        images={modalImages}
         initialIndex={modalIndex}
       />
     </div>

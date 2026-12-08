@@ -54,7 +54,7 @@ const ImageModal = ({ isOpen, onClose, images, initialIndex = 0 }) => {
   const currentImageSrc = images[currentIndex];
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black bg-opacity-90 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4">
       {/* Close Button */}
       <Button
         variant="ghost"
@@ -93,9 +93,9 @@ const ImageModal = ({ isOpen, onClose, images, initialIndex = 0 }) => {
           <Image
             src={currentImageSrc}
             alt={`Review image ${currentIndex + 1}`}
-            layout="fill"
-            objectFit="contain"
-            className="rounded-lg"
+            fill
+            sizes="100vw"
+            className="rounded-lg object-contain"
           />
         )}
       </div>

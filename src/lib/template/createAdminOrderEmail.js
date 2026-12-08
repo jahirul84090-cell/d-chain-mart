@@ -1,3 +1,5 @@
+import { escapeHtml, formatBdt } from "@/lib/format";
+
 export function createAdminOrderEmail(order, user) {
   return `
     <html>
@@ -10,25 +12,25 @@ export function createAdminOrderEmail(order, user) {
           <div style="padding: 25px;">
             <p style="font-size: 16px;"><strong>Order Details:</strong></p>
             <ul style="list-style-type: none; padding: 0; margin: 0;">
-              <li style="margin-bottom: 10px;"><strong>Order ID:</strong> #${
+              <li style="margin-bottom: 10px;"><strong>Order ID:</strong> #${escapeHtml(
                 order.id
-              }</li>
-              <li style="margin-bottom: 10px;"><strong>Customer Name:</strong> ${
-                user.name
-              }</li>
-              <li style="margin-bottom: 10px;"><strong>Customer Email:</strong> ${
-                user.email
-              }</li>
-              <li style="margin-bottom: 10px;"><strong>Order Total:</strong> $${order.orderTotal.toFixed(
-                2
               )}</li>
-              <li style="margin-bottom: 10px;"><strong>Payment Method:</strong> ${
-                order.paymentMethod.name
-              }</li>
+              <li style="margin-bottom: 10px;"><strong>Customer Name:</strong> ${escapeHtml(
+                user.name || "N/A"
+              )}</li>
+              <li style="margin-bottom: 10px;"><strong>Customer Email:</strong> ${escapeHtml(
+                user.email
+              )}</li>
+              <li style="margin-bottom: 10px;"><strong>Order Total:</strong> ${formatBdt(
+                order.orderTotal
+              )}</li>
+              <li style="margin-bottom: 10px;"><strong>Payment Method:</strong> ${escapeHtml(
+                order.paymentMethod?.name || "N/A"
+              )}</li>
             </ul>
 
             <div style="text-align: center; margin-top: 30px;">
-              <a href="${process.env.BASE_URL}/order/${
+              <a href="${process.env.BASE_URL}/dashboard/order/${
     order.id
   }" style="display: inline-block; padding: 12px 24px; background-color: #007BFF; color: #ffffff; text-decoration: none; border-radius: 5px; font-weight: bold;">
                 View Order in Dashboard

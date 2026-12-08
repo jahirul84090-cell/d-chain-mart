@@ -9,7 +9,9 @@ import {
   isAdminUser,
   calcFlatProductPriceEmi,
   f2,
+  findOverdueInstallments,
 } from "@/lib/loan-utils";
+import { withSignedLoanDocuments } from "@/lib/loan-documents";
 
 const LOAN_INCLUDE = {
   user: {
@@ -110,14 +112,11 @@ export async function GET(req, { params }) {
       return NextResponse.json({ error: "Loan not found." }, { status: 404 });
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const toOverdue = (loan.installments || []).filter(
-      (installment) =>
-        ["UNPAID", "PARTIAL"].includes(installment.status) &&
-        new Date(installment.dueDate) < today
-    );
+    // Overdue is decided by the shared rule, which accounts for the loan's
+    // grace period. This route used a bare `dueDate < today` and charged the
+    // late fee a day after the due date, ignoring the grace the customer was
+    // promised.
+    const toOverdue = findOverdueInstallments(loan);
 
     if (toOverdue.length > 0) {
       await Promise.all(
@@ -126,18 +125,8 @@ export async function GET(req, { params }) {
             where: { id: installment.id },
             data: {
               status: "OVERDUE",
-              lateFee:
-                installment.lateFee > 0
-                  ? installment.lateFee
-                  : loan.lateFee,
-              remainingAmount: f2(
-                Math.max(
-                  0,
-                  Number(installment.amount) +
-                    Number(installment.lateFee > 0 ? installment.lateFee : loan.lateFee) -
-                    Number(installment.paidAmount)
-                )
-              ),
+              lateFee: installment.lateFee,
+              remainingAmount: installment.remainingAmount,
             },
           })
         )
@@ -150,7 +139,12 @@ export async function GET(req, { params }) {
     }
 
     return NextResponse.json({
-      loan: enrichLoan(loan),
+      // Documents are private objects on ImageKit; the stored URL alone will not
+      // load. Signed here, per response, with a short expiry — staff get a link
+      // that works while they review the file and is dead shortly after, so a
+      // URL copied out of the dashboard is not a permanent handle on someone's
+      // NID scan.
+      loan: withSignedLoanDocuments(enrichLoan(loan)),
     });
   } catch (err) {
     console.error("[GET /api/admin/loans/[id]]", err);

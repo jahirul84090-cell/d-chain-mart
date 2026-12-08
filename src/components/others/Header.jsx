@@ -39,10 +39,6 @@ import {
 
 import { Separator } from "@/components/ui/separator";
 
-import { useSession } from "next-auth/react";
-
-import useWishlistStore from "@/lib/wishlistStore";
-
 import HeaderSearchComponent from "@/components/others/AutoCompleteSearch";
 
 import MobileBottomNav from "./header/MobileBottomNav";
@@ -67,37 +63,15 @@ const SCROLL_LOGO = {
 
 const formatSlug = (name) => name.toLowerCase().replace(/\s/g, "-");
 
-export function useWishlistWithSession() {
-  const { status } = useSession();
-  const store = useWishlistStore();
-
-  const [initialized, setInitialized] = useState(false);
-
-  useEffect(() => {
-    if (status === "authenticated" && !initialized) {
-      store.fetchWishlist();
-      setInitialized(true);
-    }
-
-    if (status === "unauthenticated" && initialized) {
-      setInitialized(false);
-    }
-  }, [status, initialized, store]);
-
-  return store;
-}
-
 const coreMenuLinks = [
   { name: "Home", href: "/" },
   { name: "Shop", href: "/allproducts" },
   { name: "Contact", href: "/contact" },
 ];
 
-const extendedLinks = [
-  { name: "OFFERS", icon: Tag, href: "/offers" },
-  { name: "OUR LOCATION", icon: MapPin, href: "/location" },
-  { name: "VISIT OUR SHOWROOM", icon: MapPin, href: "/showroom" },
-];
+// /offers, /location and /showroom had no matching route — every one of them
+// was a 404 from the mobile menu. Re-add each entry as its page ships.
+const extendedLinks = [];
 
 export default function EcommerceHeader() {
   const [activeTab, setActiveTab] = useState("menu");
@@ -139,8 +113,10 @@ export default function EcommerceHeader() {
 
         setCategoryError(null);
       } catch (error) {
+        // The header is in the layout, so a toast here fired on every page
+        // load while the API was down. The inline message is enough.
+        console.error("Failed to load product categories:", error);
         setCategoryError("Failed to load categories.");
-        toast.error("Failed to load product categories.");
       } finally {
         setLoadingCategories(false);
       }
@@ -151,7 +127,6 @@ export default function EcommerceHeader() {
 
   useEffect(() => {
     const COLLAPSE_AT = 96;
-    const EXPAND_AT = 10;
 
     let lastY = window.scrollY;
 
@@ -162,9 +137,12 @@ export default function EcommerceHeader() {
 
       lastY = y;
 
+      // Collapse on the way down, restore on any upward scroll. Requiring
+      // y < EXPAND_AT to restore meant scrolling up from the middle of a long
+      // page left the header collapsed until you reached the very top.
       if (goingDown && y > COLLAPSE_AT) {
         setScrolled(true);
-      } else if (!goingDown && y < EXPAND_AT) {
+      } else if (!goingDown) {
         setScrolled(false);
       }
     };
@@ -237,7 +215,7 @@ export default function EcommerceHeader() {
         {/* TOP BAR */}
         <div
           className={`
-            w-full bg-primary text-secondary
+            w-full bg-primary text-primary-foreground
             transition-all duration-300 ease-in-out origin-top
             ${
               scrolled
@@ -248,7 +226,7 @@ export default function EcommerceHeader() {
           style={{
             boxShadow: scrolled
               ? "none"
-              : "inset 0 -1px 0 hsl(var(--primary-foreground)/0.1)",
+              : "inset 0 -1px 0 color-mix(in_oklab,var(--primary-foreground)_10%,transparent)",
           }}
         >
           <div className="flex items-center justify-between px-6 lg:px-10 max-w-7xl mx-auto">
@@ -290,8 +268,8 @@ export default function EcommerceHeader() {
             transition-all duration-300
             ${
               scrolled
-                ? "shadow-[0_4px_24px_-4px_hsl(var(--primary)/0.5),0_2px_8px_-2px_hsl(var(--primary)/0.35)]"
-                : "shadow-[0_2px_12px_-2px_hsl(var(--primary)/0.3)]"
+                ? "shadow-[0_4px_24px_-4px_color-mix(in_oklab,var(--primary)_50%,transparent),0_2px_8px_-2px_color-mix(in_oklab,var(--primary)_35%,transparent)]"
+                : "shadow-[0_2px_12px_-2px_color-mix(in_oklab,var(--primary)_30%,transparent)]"
             }
           `}
         >
@@ -377,7 +355,7 @@ export default function EcommerceHeader() {
             {/* SHIPPING */}
             <div className="hidden lg:flex items-center gap-1.5 bg-primary-foreground/10 border border-primary-foreground/20 rounded-full px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm">
               <Truck className="h-3.5 w-3.5 shrink-0" />
-              Free Shipping Over 1Ok
+              Free delivery on orders over ৳10,000
             </div>
           </div>
         </div>
@@ -390,8 +368,8 @@ export default function EcommerceHeader() {
           transition-all duration-300
           ${
             scrolled
-              ? "shadow-[0_4px_24px_-4px_hsl(var(--primary)/0.55),0_2px_8px_-2px_hsl(var(--primary)/0.4)]"
-              : "shadow-[0_2px_12px_-2px_hsl(var(--primary)/0.35)]"
+              ? "shadow-[0_4px_24px_-4px_color-mix(in_oklab,var(--primary)_55%,transparent),0_2px_8px_-2px_color-mix(in_oklab,var(--primary)_40%,transparent)]"
+              : "shadow-[0_2px_12px_-2px_color-mix(in_oklab,var(--primary)_35%,transparent)]"
           }
         `}
       >
@@ -484,7 +462,7 @@ export default function EcommerceHeader() {
 
                     <div className="flex items-center gap-2.5 px-3 py-3 text-xs text-primary font-semibold bg-primary/8 border border-primary/20 rounded-xl">
                       <Truck className="h-4 w-4 shrink-0" />
-                      Free Shipping on orders over $50
+                      Free delivery on orders over ৳10,000
                     </div>
                   </TabsContent>
 
@@ -560,7 +538,7 @@ export default function EcommerceHeader() {
         className={`
           fixed top-0 left-0 right-0 z-[150] md:hidden
           bg-primary
-          shadow-[0_8px_32px_-4px_hsl(var(--primary)/0.5),0_2px_12px_-2px_hsl(var(--primary)/0.4)]
+          shadow-[0_8px_32px_-4px_color-mix(in_oklab,var(--primary)_50%,transparent),0_2px_12px_-2px_color-mix(in_oklab,var(--primary)_40%,transparent)]
           transition-transform duration-300 ease-out
           ${mobileSearchOpen ? "translate-y-0" : "-translate-y-full"}
         `}

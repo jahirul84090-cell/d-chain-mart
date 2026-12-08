@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 
 import { useCartWithSession } from "@/lib/cartStore";
 
-import { useWishlistWithSession } from "../Header";
+import { useWishlistWithSession } from "@/lib/wishlistStore";
 import AccountDropdownContent, {
   AvatarLetterFallback,
 } from "./AccountDropdownContent";
@@ -218,11 +218,13 @@ const WishlistDropdown = () => {
 
         <DropdownMenuSeparator />
         <div className="p-4 pt-0">
-          <Link href="/wishlist" passHref legacyBehavior>
-            <Button variant="outline" className="w-full py-3 font-bold text-sm">
-              Go to Wishlist Page
-            </Button>
-          </Link>
+          <Button
+            asChild
+            variant="outline"
+            className="w-full py-3 font-bold text-sm"
+          >
+            <Link href="/wishlist">Go to Wishlist Page</Link>
+          </Button>
         </div>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -232,7 +234,7 @@ const WishlistDropdown = () => {
 // --- Cart Dropdown (uses useCartWithSession) ---
 
 const CartDropdown = () => {
-  const { cartItems, removeFromCart } = useCartWithSession();
+  const { cartItems, totalItems, removeFromCart } = useCartWithSession();
   const { status } = useSession();
   const [isRemoving, setIsRemoving] = useState(null);
 
@@ -264,14 +266,16 @@ const CartDropdown = () => {
           aria-label="Shopping Cart"
         >
           <ShoppingCart className="h-6 w-6 text-primary-foreground" />
-          {cartItems.length > 0 && (
-            <span className={BADGE_CLASS}>{cartItems.length}</span>
+          {totalItems > 0 && (
+            <span className={BADGE_CLASS}>{totalItems}</span>
           )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-80 p-0 shadow-lg" align="end">
         <div className="p-4 border-b">
-          <p className="text-lg font-bold">Cart ({cartItems.length} items)</p>
+          <p className="text-lg font-bold">
+            Cart ({totalItems} {totalItems === 1 ? "item" : "items"})
+          </p>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-4 space-y-4">
@@ -311,7 +315,7 @@ const CartDropdown = () => {
                     {item.name}
                   </Link>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Qty: **{item.quantity}**
+                    Qty: {item.quantity}
                   </p>
                   <p className="font-semibold text-sm text-primary mt-1">
                     ৳ {(item.price * item.quantity).toLocaleString("en-BD")}
@@ -346,23 +350,34 @@ const CartDropdown = () => {
             </span>
           </div>
           <div className="flex gap-2 flex-col">
-            <Link href="/cart" passHref legacyBehavior>
-              <Button
-                variant="outline"
-                className="w-full cursor-pointer py-3 font-bold text-sm"
-                disabled={cartItems.length === 0}
-              >
-                Go to Cart
-              </Button>
-            </Link>
-            <Link href="/checkout" passHref legacyBehavior>
-              <Button
-                className="w-full rounded-sm cursor-pointer font-semibold bg-primary hover:bg-primary/90 py-3 text-sm"
-                disabled={cartItems.length === 0}
-              >
-                Checkout
-              </Button>
-            </Link>
+            {/* A disabled Button inside a Link still navigates, so the
+                empty-cart guard has to swap the element rather than just set
+                the attribute. `legacyBehavior` also produced <button href>,
+                which is invalid and not crawlable. */}
+            <Button
+              asChild={cartItems.length > 0}
+              variant="outline"
+              className="w-full cursor-pointer py-3 font-bold text-sm"
+              disabled={cartItems.length === 0}
+            >
+              {cartItems.length > 0 ? (
+                <Link href="/cart">Go to Cart</Link>
+              ) : (
+                <span>Go to Cart</span>
+              )}
+            </Button>
+
+            <Button
+              asChild={cartItems.length > 0}
+              className="w-full rounded-sm cursor-pointer font-semibold bg-primary hover:bg-primary/90 py-3 text-sm"
+              disabled={cartItems.length === 0}
+            >
+              {cartItems.length > 0 ? (
+                <Link href="/checkout">Checkout</Link>
+              ) : (
+                <span>Checkout</span>
+              )}
+            </Button>
           </div>
         </div>
       </DropdownMenuContent>

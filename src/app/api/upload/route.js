@@ -45,6 +45,11 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
+    // The GET above was guarded but this was not, so any signed-in customer
+    // could push files into the store's ImageKit account and media library.
+    const authCheck = await requireAuthenticatedUser(request);
+    if (authCheck) return authCheck;
+
     const formData = await request.formData();
     const files = formData.getAll("files");
     const titles = formData.getAll("titles");

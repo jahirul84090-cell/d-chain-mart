@@ -48,7 +48,7 @@ const PaymentIcon = ({ name }) => {
   if (normalizedName.includes("bkash")) {
     return <CreditCard className="h-5 w-5 mr-2 text-pink-500" />;
   }
-  return <Wallet className="h-5 w-5 mr-2 text-gray-500" />;
+  return <Wallet className="h-5 w-5 mr-2 text-muted-foreground" />;
 };
 
 export default function PaymentMethodManager() {
@@ -192,12 +192,12 @@ export default function PaymentMethodManager() {
   return (
     <div className="container mx-auto p-6 max-w-7xl min-h-screen">
       <Card className="shadow-2xl border-none rounded-2xl overflow-hidden">
-        <CardHeader className="bg-gradient-to-r from-gray-800 to-gray-600 p-6">
-          <CardTitle className="text-2xl font-bold text-white tracking-tight">
+        <CardHeader className="bg-primary text-primary-foreground p-6">
+          <CardTitle className="text-2xl font-bold text-primary-foreground tracking-tight">
             Payment Method Manager
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-6 bg-white">
+        <CardContent className="p-6 bg-card">
           <form
             onSubmit={handleAddOrUpdate}
             className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8"
@@ -209,7 +209,7 @@ export default function PaymentMethodManager() {
               onChange={(e) =>
                 setCurrentMethod({ ...currentMethod, name: e.target.value })
               }
-              className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+              className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
               disabled={loading}
               aria-label="Payment method name"
             />
@@ -223,7 +223,7 @@ export default function PaymentMethodManager() {
                   accountNumber: e.target.value,
                 })
               }
-              className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+              className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
               disabled={loading}
               aria-label="Account number"
             />
@@ -236,7 +236,7 @@ export default function PaymentMethodManager() {
                   instructions: e.target.value,
                 })
               }
-              className="col-span-1 md:col-span-2 border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+              className="col-span-1 md:col-span-2 border-border focus:ring-teal-500 rounded-lg shadow-sm"
               disabled={loading}
               aria-label="Payment instructions"
             />
@@ -306,7 +306,7 @@ export default function PaymentMethodManager() {
 
           {loading ? (
             <div className="flex justify-center my-8">
-              <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
+              <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
           ) : (
             <div className="rounded-lg border overflow-hidden shadow-sm">
@@ -359,7 +359,7 @@ export default function PaymentMethodManager() {
                     <TableRow>
                       <TableCell
                         colSpan={6}
-                        className="text-center text-gray-500 py-8"
+                        className="text-center text-muted-foreground py-8"
                       >
                         No payment methods found.
                       </TableCell>

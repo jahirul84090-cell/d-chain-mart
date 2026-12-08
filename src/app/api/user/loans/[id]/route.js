@@ -18,7 +18,8 @@
 import { NextResponse }   from "next/server";
 import { getCurrentUser } from "@/lib/user";
 import { prisma }         from "@/lib/prisma";
-import { f2 }             from "@/lib/loan-utils";
+import { f2, findOverdueInstallments } from "@/lib/loan-utils";
+import { withSignedLoanDocuments } from "@/lib/loan-documents";
 
 export async function GET(req, { params }) {
   try {
@@ -26,8 +27,11 @@ export async function GET(req, { params }) {
     if (!current)
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
 
+    // Next 15 passes params as a promise to route handlers.
+    const { id: loanId } = await params;
+
     const loan = await prisma.loanApplication.findUnique({
-      where: { id: params.id },
+      where: { id: loanId },
       include: {
         product: {
           select: {
@@ -60,11 +64,11 @@ export async function GET(req, { params }) {
     if (loan.userId !== current.id)
       return NextResponse.json({ error: "Forbidden." }, { status: 403 });
 
-    // Auto-mark overdue installments
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const toOverdue = (loan.installments || []).filter(
-      (i) => ["UNPAID","PARTIAL"].includes(i.status) && new Date(i.dueDate) < today
-    );
+    // Auto-mark overdue instalments, using the shared rule so this and the
+    // admin view cannot disagree about whether a payment is late. It also
+    // respects the loan's grace period, which the previous `dueDate < today`
+    // test ignored.
+    const toOverdue = findOverdueInstallments(loan);
     if (toOverdue.length > 0) {
       await Promise.all(
         toOverdue.map((i) =>
@@ -72,8 +76,8 @@ export async function GET(req, { params }) {
             where: { id: i.id },
             data:  {
               status:          "OVERDUE",
-              lateFee:         i.lateFee > 0 ? i.lateFee : loan.lateFee,
-              remainingAmount: f2(Math.max(0, i.amount + (i.lateFee > 0 ? i.lateFee : loan.lateFee) - i.paidAmount)),
+              lateFee:         i.lateFee,
+              remainingAmount: i.remainingAmount,
             },
           })
         )
@@ -96,7 +100,9 @@ export async function GET(req, { params }) {
 
     return NextResponse.json({
       loan: {
-        ...loanData,
+        // Documents are private objects on ImageKit; the stored URL alone will
+        // not load. Signed here, per response, with a short expiry.
+        ...withSignedLoanDocuments(loanData),
         totalCollected,
         totalOutstanding,
         paidInstallments:    paidCount,

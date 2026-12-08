@@ -9,6 +9,7 @@
 
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { LOAN_SETTING_DEFAULTS } from "@/lib/loan-utils";
 
 // ─── GET /api/loans/settings ──────────────────────────────────────────────────
 
@@ -19,15 +20,7 @@ export async function GET() {
     });
 
     return NextResponse.json({
-      settings: setting ?? {
-        minDownPaymentPct: 30,
-        defaultInterest:   10,
-        defaultTenure:     12,
-        firstEmiDelayDays: 30,
-        gracePeriodDays:   3,
-        lateFee:           100,
-        isActive:          true,
-      },
+      settings: setting ?? LOAN_SETTING_DEFAULTS,
     });
   } catch (err) {
     console.error("[GET /api/loans/settings]", err);

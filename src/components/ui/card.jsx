@@ -32,12 +32,14 @@ function CardHeader({
   );
 }
 
+// Renders a real heading so every card contributes to the document
+// outline; this was a <div>, which left admin pages with no headings.
 function CardTitle({
   className,
   ...props
 }) {
   return (
-    <div
+    <h3
       data-slot="card-title"
       className={cn("leading-none font-semibold", className)}
       {...props} />

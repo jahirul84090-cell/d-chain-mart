@@ -1,15 +1,23 @@
 import { prisma } from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/user";
 import { NextResponse } from "next/server";
 
 export async function GET(request) {
   try {
+    // `userId` used to come from the query string, so anyone could probe
+    // whether another customer had bought or reviewed a given product.
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const userId = currentUser.id;
+
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get("productId");
-    const userId = searchParams.get("userId");
 
-    if (!productId || !userId) {
+    if (!productId) {
       return NextResponse.json(
-        { error: "Product ID and User ID are required" },
+        { error: "Product ID is required" },
         { status: 400 }
       );
     }
@@ -68,7 +76,5 @@ export async function GET(request) {
       { error: "Failed to check eligibility: " + error.message },
       { status: 500 }
     );
-  } finally {
-    await prisma.$disconnect();
   }
 }

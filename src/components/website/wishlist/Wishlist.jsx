@@ -1,25 +1,73 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Trash2, ShoppingCart, Loader2 } from "lucide-react";
 import Image from "next/image";
+import {
+  Trash2,
+  ShoppingCart,
+  Loader2,
+  Heart,
+  AlertTriangle,
+  ImageOff,
+} from "lucide-react";
+
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { toast } from "react-toastify";
+import { formatBdt } from "@/lib/format";
 import useWishlistStore from "@/lib/wishlistStore";
 import { useCartWithSession } from "@/lib/cartStore";
 
+function PageShell({ children }) {
+  return (
+    <div className="min-h-screen bg-muted/40">
+      <div className="container mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({ icon: Icon, title, description, children }) {
+  return (
+    <Card className="flex flex-col items-center justify-center rounded-2xl border-border p-12 text-center sm:p-20">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-muted">
+        <Icon className="h-6 w-6 text-muted-foreground" />
+      </div>
+      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+      <p className="mt-1.5 max-w-sm text-sm text-muted-foreground">
+        {description}
+      </p>
+      <div className="mt-6 flex flex-col gap-2 sm:flex-row">{children}</div>
+    </Card>
+  );
+}
+
 const WishlistPage = () => {
-  const [loadingItem, setLoadingItem] = useState(null);
+  const [busyItemId, setBusyItemId] = useState(null);
 
   const wishlist = useWishlistStore((state) => state.wishlist);
   const isLoading = useWishlistStore((state) => state.isLoading);
   const error = useWishlistStore((state) => state.error);
+  const unauthenticated = useWishlistStore((state) => state.unauthenticated);
   const fetchWishlist = useWishlistStore((state) => state.fetchWishlist);
   const toggleWishlist = useWishlistStore((state) => state.toggleWishlist);
-  const isAddingAllToCart = useWishlistStore(
-    (state) => state.isAddingAllToCart
-  );
+  const removeMany = useWishlistStore((state) => state.removeMany);
+  const clearWishlist = useWishlistStore((state) => state.clearWishlist);
+  const isAddingAllToCart = useWishlistStore((state) => state.isAddingAllToCart);
   const setIsAddingAllToCart = useWishlistStore(
     (state) => state.setIsAddingAllToCart
   );
@@ -30,38 +78,72 @@ const WishlistPage = () => {
     fetchWishlist();
   }, [fetchWishlist]);
 
+  const inStock = useMemo(
+    () => wishlist.filter((item) => !item.isOutOfStock),
+    [wishlist]
+  );
+  const outOfStockCount = wishlist.length - inStock.length;
+
+  const metaOf = (item) => ({
+    name: item.name,
+    price: item.price,
+    image: item.mainImage,
+    slug: item.slug,
+  });
+
   const handleAddToCart = async (item) => {
-    setLoadingItem(item.id);
+    setBusyItemId(item.id);
     try {
-      await addToCart(item.id, 1, item.selectedSize, item.selectedColor);
-    } catch (error) {
-      console.error("Error adding to cart:", error);
+      const result = await addToCart(
+        item.id,
+        1,
+        item.selectedSize,
+        item.selectedColor,
+        metaOf(item)
+      );
+
+      // Only drop it from the wishlist once it is genuinely in the cart.
+      if (result?.success) {
+        await toggleWishlist(item, true);
+      }
     } finally {
-      setLoadingItem(null);
+      setBusyItemId(null);
     }
   };
 
   const handleAddAllToCart = async () => {
-    if (wishlist.length === 0 || wishlist.every((item) => item.isOutOfStock))
-      return;
+    if (inStock.length === 0) return;
 
     setIsAddingAllToCart(true);
-
-    const itemsToRemove = [];
-
     try {
-      for (const item of wishlist) {
-        if (!item.isOutOfStock) {
-          await addToCart(item.id, 1, item.selectedSize, item.selectedColor);
-          itemsToRemove.push(item);
-        }
-      }
+      // In parallel: this was a sequential await per item, then a second
+      // sequential pass to remove them — 2N round trips for N items.
+      const results = await Promise.all(
+        inStock.map((item) =>
+          addToCart(
+            item.id,
+            1,
+            item.selectedSize,
+            item.selectedColor,
+            metaOf(item)
+          ).then((result) => ({ item, ok: Boolean(result?.success) }))
+        )
+      );
 
-      for (const item of itemsToRemove) {
-        await toggleWishlist(item, true);
+      const added = results.filter((r) => r.ok).map((r) => r.item);
+      const failed = results.length - added.length;
+
+      // Only what actually landed in the cart gets removed. `addToCart`
+      // never throws, so the old try/catch never fired and every item was
+      // removed regardless — a failed add lost the item from both places.
+      if (added.length > 0) await removeMany(added);
+
+      if (failed > 0) {
+        toast.warn(
+          `${failed} ${failed === 1 ? "item" : "items"} could not be added and ` +
+            "stayed in your wishlist."
+        );
       }
-    } catch (error) {
-      console.error("Error adding all to cart:", error);
     } finally {
       setIsAddingAllToCart(false);
     }
@@ -69,167 +151,246 @@ const WishlistPage = () => {
 
   if (isLoading) {
     return (
-      <div className="flex justify-center items-center h-screen">
-        <Loader2 className="animate-spin h-10 w-10 text-primary" />
-      </div>
+      <PageShell>
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+          <Skeleton className="h-10 w-56" />
+          <Skeleton className="h-10 w-40" />
+        </div>
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
+          <div className="space-y-4 lg:col-span-2">
+            <Skeleton className="h-28 w-full rounded-2xl" />
+            <Skeleton className="h-28 w-full rounded-2xl" />
+            <Skeleton className="h-28 w-full rounded-2xl" />
+          </div>
+          <Skeleton className="h-40 w-full rounded-2xl lg:col-span-1" />
+        </div>
+        <span className="sr-only" role="status">
+          Loading your wishlist…
+        </span>
+      </PageShell>
+    );
+  }
+
+  if (unauthenticated) {
+    return (
+      <PageShell>
+        <EmptyState
+          icon={Heart}
+          title="Sign in to see your wishlist"
+          description="Your saved items are tied to your account, so they follow you to any device."
+        >
+          <Button asChild className="rounded-xl">
+            <Link href="/auth/login">Sign in</Link>
+          </Button>
+          <Button asChild variant="outline" className="rounded-xl">
+            <Link href="/allproducts">Browse products</Link>
+          </Button>
+        </EmptyState>
+      </PageShell>
     );
   }
 
   if (error) {
     return (
-      <div className="flex justify-center items-center h-screen">
-        <p className="text-red-500 text-lg font-medium">Error: {error}</p>
-      </div>
+      <PageShell>
+        <EmptyState
+          icon={AlertTriangle}
+          title="We could not load your wishlist"
+          description={error}
+        >
+          <Button onClick={fetchWishlist} className="rounded-xl">
+            Try again
+          </Button>
+        </EmptyState>
+      </PageShell>
     );
   }
 
   return (
-    <div className="container mx-auto p-4 sm:p-6 lg:p-12 font-sans bg-gray-50 min-h-screen text-gray-900">
-      <div className="max-w-7xl mx-auto">
-        <div className="flex justify-between items-center mb-8 sm:mb-12 flex-wrap gap-4">
-          <div className="flex items-end">
-            <h1 className="text-3xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">
-              Your Wishlist
-            </h1>
-            <span className="text-gray-500 font-normal text-sm sm:text-xl ml-2 sm:ml-4">
-              ({wishlist.length} items)
-            </span>
-          </div>
-          <Link href="/">
-            <Button
-              variant="outline"
-              className="rounded-full h-10 sm:h-11 px-6 sm:px-7 font-medium border-gray-300 text-gray-700 hover:bg-gray-100 shadow-sm transition-all"
-            >
-              Continue Shopping
-            </Button>
-          </Link>
+    <PageShell>
+      <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4 sm:mb-12">
+        <div className="flex items-end gap-3">
+          <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
+            Your Wishlist
+          </h1>
+          <span className="pb-1 text-sm text-muted-foreground sm:text-base">
+            {wishlist.length} {wishlist.length === 1 ? "item" : "items"}
+          </span>
         </div>
 
-        {wishlist.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-12 sm:p-20 bg-white rounded-2xl shadow-lg text-center">
-            <p className="text-lg sm:text-xl text-gray-600 font-medium mb-4">
-              Your wishlist is empty.
-            </p>
-            <Link href="/">
-              <Button className="rounded-full h-12 px-8 font-semibold bg-primary hover:bg-primary/90 text-white transition-colors shadow-lg">
-                Start Shopping
-              </Button>
-            </Link>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-10">
-            <div className="lg:col-span-2 space-y-4">
-              {wishlist.map((item) => {
-                const isOutOfStock = item.isOutOfStock || false;
-                const isItemLoading = loadingItem === item.id;
+        <div className="flex gap-3">
+          <Button asChild variant="outline" className="rounded-xl">
+            <Link href="/allproducts">Continue shopping</Link>
+          </Button>
 
-                return (
+          {wishlist.length > 0 && (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Clear
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Clear your wishlist?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This removes all {wishlist.length} saved{" "}
+                    {wishlist.length === 1 ? "item" : "items"}. It cannot be
+                    undone.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep them</AlertDialogCancel>
+                  <AlertDialogAction onClick={clearWishlist}>
+                    Clear wishlist
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
+        </div>
+      </header>
+
+      {wishlist.length === 0 ? (
+        <EmptyState
+          icon={Heart}
+          title="Nothing saved yet"
+          description="Tap the heart on any product to keep it here for later."
+        >
+          <Button asChild className="rounded-xl">
+            <Link href="/allproducts">Browse products</Link>
+          </Button>
+        </EmptyState>
+      ) : (
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-3 lg:gap-10">
+          <ul className="space-y-4 lg:col-span-2">
+            {wishlist.map((item) => {
+              const isOutOfStock = Boolean(item.isOutOfStock);
+              const isBusy = busyItemId === item.id;
+
+              return (
+                <li key={item.id}>
                   <Card
-                    key={item.id}
-                    className={`flex flex-col sm:flex-row p-4 items-start sm:items-center rounded-2xl border border-gray-200 transition-all duration-300 hover:shadow-lg bg-white relative ${
-                      isOutOfStock ? "opacity-80" : ""
+                    className={`flex flex-row items-center gap-4 rounded-2xl border-border p-4 transition-shadow hover:shadow-md sm:gap-6 ${
+                      isOutOfStock ? "opacity-70" : ""
                     }`}
                   >
-                    {isOutOfStock && (
-                      <div className="absolute inset-0 bg-white/70 backdrop-blur-[1px] rounded-2xl flex items-center justify-center pointer-events-none z-10">
-                        <span className="text-xl font-bold text-red-600 border-2 border-red-600 px-4 py-1 rounded-full bg-white shadow-xl transform rotate-[-5deg]">
-                          OUT OF STOCK
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="relative h-20 w-20 flex-shrink-0 mb-4 sm:mb-0 mr-4 sm:mr-6 bg-gray-100 rounded-xl flex items-center justify-center">
-                      {item.image ? (
+                    <Link
+                      href={item.slug ? `/${item.slug}` : "/allproducts"}
+                      className="relative h-20 w-20 flex-shrink-0 overflow-hidden rounded-xl bg-muted"
+                    >
+                      {/* Was `item.image`, which the API never returns — every
+                          row rendered the "No Image" placeholder. */}
+                      {item.mainImage ? (
                         <Image
-                          src={item.image}
+                          src={item.mainImage}
                           alt={item.name}
                           fill
-                          className="object-contain rounded-xl"
+                          sizes="80px"
+                          className="object-contain"
                         />
                       ) : (
-                        <span className="text-sm text-gray-400">No Image</span>
+                        <span className="flex h-full items-center justify-center">
+                          <ImageOff className="h-5 w-5 text-muted-foreground" />
+                        </span>
+                      )}
+                    </Link>
+
+                    <div className="flex min-w-0 flex-grow flex-col gap-1">
+                      <h2 className="truncate text-base font-semibold leading-tight">
+                        <Link
+                          href={item.slug ? `/${item.slug}` : "/allproducts"}
+                          className="transition-colors hover:text-primary"
+                        >
+                          {item.name}
+                        </Link>
+                      </h2>
+                      <p className="text-sm font-medium text-muted-foreground">
+                        {formatBdt(item.price)}
+                      </p>
+                      {isOutOfStock && (
+                        <p className="text-xs font-semibold uppercase tracking-wide text-destructive">
+                          Out of stock
+                        </p>
                       )}
                     </div>
-                    <div className="flex-grow flex flex-col sm:flex-row sm:items-center w-full">
-                      <div className="flex-grow mb-4 sm:mb-0">
-                        <h2 className="font-semibold text-base text-gray-800 mb-1 leading-tight">
-                          {item.name}
-                        </h2>
-                        <p className="text-sm text-gray-500">
-                          ৳{item.price.toLocaleString("en-BD")}
-                        </p>
-                      </div>
-                      <div className="flex items-center space-x-2 sm:ml-auto">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-red-500 hover:bg-red-50 hover:text-red-600 transition-colors rounded-full"
-                          onClick={() => toggleWishlist(item, true)}
-                          disabled={isItemLoading}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
 
-                        {isOutOfStock ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={true}
-                            className="h-8 rounded-full border-red-500 text-red-500 bg-red-50 cursor-not-allowed px-4 text-xs font-semibold"
-                          >
-                            Out of Stock
-                          </Button>
+                    <div className="flex flex-shrink-0 items-center gap-2">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove ${item.name} from wishlist`}
+                        className="h-9 w-9 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => toggleWishlist(item, true)}
+                        disabled={isBusy}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        aria-label={`Add ${item.name} to cart`}
+                        className="h-9 rounded-full px-4"
+                        onClick={() => handleAddToCart(item)}
+                        disabled={isBusy || isOutOfStock}
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
-                          <Button
-                            size="icon"
-                            className="h-8 w-8 rounded-full bg-primary hover:bg-primary/90 transition-colors text-white"
-                            onClick={() => handleAddToCart(item)}
-                            disabled={isItemLoading}
-                          >
-                            {isItemLoading ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <ShoppingCart className="h-4 w-4" />
-                            )}
-                          </Button>
+                          <>
+                            <ShoppingCart className="mr-2 h-4 w-4" />
+                            Add
+                          </>
                         )}
-                      </div>
+                      </Button>
                     </div>
                   </Card>
-                );
-              })}
-            </div>
+                </li>
+              );
+            })}
+          </ul>
 
-            <div className="lg:col-span-1">
-              <Card className="rounded-2xl shadow-lg border border-gray-200 bg-white p-6 sm:p-8">
-                <Button
-                  className="w-full h-12 sm:h-14 text-base sm:text-lg rounded-full font-semibold bg-primary hover:bg-primary/90 text-white transition-colors shadow-lg"
-                  onClick={handleAddAllToCart}
-                  disabled={
-                    isAddingAllToCart ||
-                    wishlist.length === 0 ||
-                    wishlist.every((item) => item.isOutOfStock)
-                  }
-                >
-                  {isAddingAllToCart ? (
+          <div className="lg:col-span-1">
+            <Card className="sticky top-24 rounded-2xl border-border p-6">
+              <h2 className="text-lg font-bold tracking-tight">Move to cart</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {inStock.length > 0
+                  ? `${inStock.length} ${
+                      inStock.length === 1 ? "item is" : "items are"
+                    } available to add.`
+                  : "None of your saved items are in stock right now."}
+              </p>
+
+              <Button
+                className="mt-5 h-12 w-full rounded-xl text-base font-semibold"
+                onClick={handleAddAllToCart}
+                disabled={isAddingAllToCart || inStock.length === 0}
+              >
+                {isAddingAllToCart ? (
+                  <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    "Add all to cart"
-                  )}
-                </Button>
-                {wishlist.some((item) => item.isOutOfStock) && (
-                  <p className="text-center text-sm text-red-500 mt-3 font-medium">
-                    (Skipping{" "}
-                    {wishlist.filter((item) => item.isOutOfStock).length} out of
-                    stock item(s))
-                  </p>
+                    Adding…
+                  </>
+                ) : (
+                  "Add all to cart"
                 )}
-              </Card>
-            </div>
+              </Button>
+
+              {outOfStockCount > 0 && (
+                <p className="mt-3 text-center text-xs text-muted-foreground">
+                  Skipping {outOfStockCount} out-of-stock{" "}
+                  {outOfStockCount === 1 ? "item" : "items"}.
+                </p>
+              )}
+            </Card>
           </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </PageShell>
   );
 };
 

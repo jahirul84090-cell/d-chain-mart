@@ -21,10 +21,19 @@ import {
 import dynamic from "next/dynamic";
 import "react-quill-new/dist/quill.snow.css";
 import { toast } from "react-toastify";
-import { Loader2, ArrowLeft, Trash2, ImagePlus } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ImagePlus,
+  Loader2,
+  Trash2,
+} from "lucide-react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import ImageViewer from "../Media/ImageViewer";
+import MarginHint from "./MarginHint";
+import { slugify } from "@/lib/format";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 // Dynamically import ReactQuill to prevent SSR issues
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
@@ -35,6 +44,10 @@ export default function EditProduct() {
   const [submitting, setSubmitting] = useState(false);
   const [mainImageViewerOpen, setMainImageViewerOpen] = useState(false);
   const [imagesViewerOpen, setImagesViewerOpen] = useState(false);
+  // The slug this product is currently published under. Unlike the add form,
+  // nothing derives it from the name here: the product is live and the slug is
+  // its public URL, so it only ever changes deliberately.
+  const [originalSlug, setOriginalSlug] = useState("");
   const router = useRouter();
   const { id } = useParams();
 
@@ -45,6 +58,7 @@ export default function EditProduct() {
       description: "",
       shortdescription: "",
       price: "",
+      buyingPrice: "",
       oldPrice: "",
       discount: 0,
       stockAmount: "",
@@ -67,14 +81,18 @@ export default function EditProduct() {
     setValue,
     watch,
     trigger,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = form;
+
+  // Edits here are on a live product, so losing them silently is worse than on
+  // the add form. `submitting` is excluded so a successful save can navigate.
+  const { confirmLeave } = useUnsavedChanges(isDirty && !submitting);
 
   useEffect(() => {
     async function fetchData() {
       if (!id) {
         toast.error("Product ID is missing.");
-        router.push("/admin/products");
+        router.push("/dashboard/product/manage");
         return;
       }
 
@@ -96,16 +114,19 @@ export default function EditProduct() {
 
         if (!product) {
           toast.error("Product not found");
-          router.push("/admin/products");
+          router.push("/dashboard/product/manage");
           return;
         }
 
         // Set form values
         setValue("name", product.name);
         setValue("slug", product.slug);
+        setOriginalSlug(product.slug ?? "");
         setValue("description", product.description || "");
         setValue("shortdescription", product.shortdescription || "");
         setValue("price", product.price?.toString() || "");
+        // ?? rather than ||, so a genuine cost of 0 populates as "0" and not "".
+        setValue("buyingPrice", (product.buyingPrice ?? "").toString());
         setValue("oldPrice", product.oldPrice?.toString() || "");
         setValue("discount", product.discount || 0);
         setValue("stockAmount", product.stockAmount?.toString() || "");
@@ -166,6 +187,7 @@ export default function EditProduct() {
         description: data.description,
         shortdescription: data.shortdescription,
         price: parseFloat(data.price),
+        buyingPrice: data.buyingPrice === "" ? 0 : parseFloat(data.buyingPrice),
         oldPrice: data.oldPrice ? parseFloat(data.oldPrice) : null,
         discount: data.discount,
         stockAmount: parseInt(data.stockAmount),
@@ -219,21 +241,21 @@ export default function EditProduct() {
 
   if (loading) {
     return (
-      <div className="container mx-auto p-4 md:p-8 max-w-full bg-gray-100 min-h-screen font-sans">
+      <div className="container mx-auto p-4 md:p-8 max-w-full bg-muted min-h-screen font-sans">
         <Card className="shadow-2xl border-none rounded-2xl overflow-hidden">
-          <CardHeader className="bg-gradient-to-r from-gray-800 to-gray-600 p-6">
-            <Skeleton className="h-8 w-48 bg-gray-500 rounded-lg" />
+          <CardHeader className="bg-primary text-primary-foreground p-6">
+            <Skeleton className="h-8 w-48 bg-primary-foreground/20 rounded-lg" />
           </CardHeader>
-          <CardContent className="p-6 bg-white space-y-6">
+          <CardContent className="p-6 bg-card space-y-6">
             {[...Array(9)].map((_, i) => (
               <div key={i} className="space-y-2">
-                <Skeleton className="h-5 w-24 bg-gray-200 rounded-md" />
-                <Skeleton className="h-10 w-full bg-gray-200 rounded-lg" />
+                <Skeleton className="h-5 w-24 bg-muted rounded-md" />
+                <Skeleton className="h-10 w-full bg-muted rounded-lg" />
               </div>
             ))}
             <div className="flex justify-end space-x-3 mt-8">
-              <Skeleton className="h-10 w-24 bg-gray-200 rounded-lg" />
-              <Skeleton className="h-10 w-36 bg-gray-200 rounded-lg" />
+              <Skeleton className="h-10 w-24 bg-muted rounded-lg" />
+              <Skeleton className="h-10 w-36 bg-muted rounded-lg" />
             </div>
           </CardContent>
         </Card>
@@ -242,39 +264,39 @@ export default function EditProduct() {
   }
 
   return (
-    <div className="container mx-auto p-4 md:p-8 max-w-full bg-gray-100 min-h-screen font-sans text-gray-800">
+    <div className="container mx-auto p-4 md:p-8 max-w-full bg-muted min-h-screen font-sans text-foreground">
       <div className="flex items-center space-x-4 mb-6">
         <Button
           variant="ghost"
           size="icon"
-          onClick={() => router.back()}
-          className="rounded-full h-10 w-10 text-gray-600 hover:bg-gray-200 transition-colors"
+          onClick={() => confirmLeave(() => router.back())}
+          className="rounded-full h-10 w-10 text-muted-foreground hover:bg-muted transition-colors"
           aria-label="Go back"
         >
           <ArrowLeft className="h-6 w-6" />
         </Button>
-        <h1 className="text-3xl font-bold text-gray-900 tracking-tight">
+        <h1 className="text-3xl font-bold text-foreground tracking-tight">
           Edit Product
         </h1>
       </div>
 
       <Card className="shadow-2xl border-none rounded-2xl overflow-hidden">
-        <CardHeader className="bg-gradient-to-r from-gray-800 to-gray-600 p-6">
-          <CardTitle className="text-2xl font-bold text-white tracking-tight">
+        <CardHeader className="bg-primary text-primary-foreground p-6">
+          <CardTitle className="text-2xl font-bold text-primary-foreground tracking-tight">
             Product Details
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-6 bg-white">
+        <CardContent className="p-6 bg-card">
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-2">
-                <Label htmlFor="name" className="text-gray-900 font-medium">
+                <Label htmlFor="name" className="text-foreground font-medium">
                   Name
                 </Label>
                 <Input
                   id="name"
                   {...register("name", { required: "Name is required" })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                 />
                 {errors.name && (
                   <p className="text-red-500 text-sm mt-1">
@@ -283,14 +305,28 @@ export default function EditProduct() {
                 )}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="slug" className="text-gray-900 font-medium">
+                <Label htmlFor="slug" className="text-foreground font-medium">
                   Slug
                 </Label>
                 <Input
                   id="slug"
-                  {...register("slug", { required: "Slug is required" })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  {...register("slug", {
+                    required: "Slug is required",
+                    onChange: (event) =>
+                      setValue("slug", slugify(event.target.value)),
+                  })}
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                 />
+                {originalSlug && watch("slug") !== originalSlug ? (
+                  <p className="mt-1 flex items-start gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span>
+                      This changes the product&apos;s public address. Any existing
+                      link to <span className="font-mono">/{originalSlug}</span>{" "}
+                      will stop working.
+                    </span>
+                  </p>
+                ) : null}
                 {errors.slug && (
                   <p className="text-red-500 text-sm mt-1">
                     {errors.slug.message}
@@ -302,7 +338,7 @@ export default function EditProduct() {
             <div className="space-y-2">
               <Label
                 htmlFor="shortdescription"
-                className="text-gray-900 font-medium"
+                className="text-foreground font-medium"
               >
                 Short Description
               </Label>
@@ -312,7 +348,7 @@ export default function EditProduct() {
                 rows={3}
                 maxLength={200}
                 placeholder="A brief summary of the product (max 200 characters)"
-                className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
               />
               {errors.shortdescription && (
                 <p className="text-red-500 text-sm mt-1">
@@ -324,7 +360,7 @@ export default function EditProduct() {
             <div className="space-y-2">
               <Label
                 htmlFor="description"
-                className="text-gray-900 font-medium"
+                className="text-foreground font-medium"
               >
                 Description
               </Label>
@@ -337,7 +373,7 @@ export default function EditProduct() {
                     theme="snow"
                     value={field.value}
                     onChange={field.onChange}
-                    className="bg-white rounded-lg"
+                    className="bg-card rounded-lg"
                   />
                 )}
               />
@@ -348,9 +384,9 @@ export default function EditProduct() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
               <div className="space-y-2">
-                <Label htmlFor="price" className="text-gray-900 font-medium">
+                <Label htmlFor="price" className="text-foreground font-medium">
                   Price
                 </Label>
                 <Input
@@ -365,7 +401,7 @@ export default function EditProduct() {
                       trigger("oldPrice");
                     },
                   })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                 />
                 {errors.price && (
                   <p className="text-red-500 text-sm mt-1">
@@ -373,8 +409,49 @@ export default function EditProduct() {
                   </p>
                 )}
               </div>
+              {/*
+                * Purchase cost. The column existed and checkout snapshotted it
+                * onto every OrderItem for margin reporting, but no form ever
+                * captured it — so it stayed 0 and every profit figure in the
+                * dashboard read as if goods cost nothing.
+                */}
               <div className="space-y-2">
-                <Label htmlFor="oldPrice" className="text-gray-900 font-medium">
+                <Label
+                  htmlFor="buyingPrice"
+                  className="text-foreground font-medium"
+                >
+                  Buying Price (cost)
+                </Label>
+                <Input
+                  id="buyingPrice"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  {...register("buyingPrice", {
+                    min: {
+                      value: 0,
+                      message: "Buying price must be non-negative",
+                    },
+                    validate: (value) =>
+                      value === "" ||
+                      Number.isFinite(parseFloat(value)) ||
+                      "Buying price must be a number",
+                  })}
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
+                />
+                <MarginHint
+                  price={watch("price")}
+                  buyingPrice={watch("buyingPrice")}
+                />
+                {errors.buyingPrice && (
+                  <p className="text-red-500 text-sm mt-1">
+                    {errors.buyingPrice.message}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="oldPrice" className="text-foreground font-medium">
                   Old Price
                 </Label>
                 <Input
@@ -391,7 +468,7 @@ export default function EditProduct() {
                       parseFloat(value) >= parseFloat(watch("price")) ||
                       "Old price must be greater than or equal to current price",
                   })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                 />
                 {errors.oldPrice && (
                   <p className="text-red-500 text-sm mt-1">
@@ -400,7 +477,7 @@ export default function EditProduct() {
                 )}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="discount" className="text-gray-900 font-medium">
+                <Label htmlFor="discount" className="text-foreground font-medium">
                   Discount (%)
                 </Label>
                 <Input
@@ -408,7 +485,7 @@ export default function EditProduct() {
                   type="number"
                   {...register("discount")}
                   readOnly
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                 />
               </div>
             </div>
@@ -417,7 +494,7 @@ export default function EditProduct() {
               <div className="space-y-2">
                 <Label
                   htmlFor="stockAmount"
-                  className="text-gray-900 font-medium"
+                  className="text-foreground font-medium"
                 >
                   Stock Amount
                 </Label>
@@ -428,7 +505,7 @@ export default function EditProduct() {
                     required: "Stock amount is required",
                     min: { value: 0, message: "Stock must be non-negative" },
                   })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                 />
                 {errors.stockAmount && (
                   <p className="text-red-500 text-sm mt-1">
@@ -439,7 +516,7 @@ export default function EditProduct() {
               <div className="space-y-2">
                 <Label
                   htmlFor="categoryId"
-                  className="text-gray-900 font-medium"
+                  className="text-foreground font-medium"
                 >
                   Category
                 </Label>
@@ -451,11 +528,11 @@ export default function EditProduct() {
                     <Select value={field.value} onValueChange={field.onChange}>
                       <SelectTrigger
                         id="categoryId"
-                        className="border-gray-300 bg-white text-gray-900 rounded-lg shadow-sm"
+                        className="border-border bg-card text-foreground rounded-lg shadow-sm"
                       >
                         <SelectValue placeholder="Select category" />
                       </SelectTrigger>
-                      <SelectContent className="bg-white border-gray-300">
+                      <SelectContent className="bg-card border-border">
                         {categories.map((category) => (
                           <SelectItem key={category.id} value={category.id}>
                             {category.name}
@@ -477,14 +554,14 @@ export default function EditProduct() {
               <div className="space-y-2">
                 <Label
                   htmlFor="availableSizes"
-                  className="text-gray-900 font-medium"
+                  className="text-foreground font-medium"
                 >
                   Available Sizes (comma-separated)
                 </Label>
                 <Input
                   id="availableSizes"
                   {...register("availableSizes")}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                   placeholder="e.g., S, M, L, XL"
                 />
                 {errors.availableSizes && (
@@ -496,14 +573,14 @@ export default function EditProduct() {
               <div className="space-y-2">
                 <Label
                   htmlFor="availableColors"
-                  className="text-gray-900 font-medium"
+                  className="text-foreground font-medium"
                 >
                   Available Colors (comma-separated)
                 </Label>
                 <Input
                   id="availableColors"
                   {...register("availableColors")}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+                  className="border-border focus:ring-teal-500 rounded-lg shadow-sm"
                   placeholder="e.g., Red, Blue, Black"
                 />
                 {errors.availableColors && (
@@ -518,7 +595,7 @@ export default function EditProduct() {
               <div className="flex items-center space-x-2">
                 <Label
                   htmlFor="isFeatured"
-                  className="text-gray-900 font-medium"
+                  className="text-foreground font-medium"
                 >
                   Featured
                 </Label>
@@ -532,7 +609,7 @@ export default function EditProduct() {
               <div className="flex items-center space-x-2">
                 <Label
                   htmlFor="isPopular"
-                  className="text-gray-900 font-medium"
+                  className="text-foreground font-medium"
                 >
                   Popular
                 </Label>
@@ -546,7 +623,7 @@ export default function EditProduct() {
               <div className="flex items-center space-x-2">
                 <Label
                   htmlFor="isNewArrival"
-                  className="text-gray-900 font-medium"
+                  className="text-foreground font-medium"
                 >
                   New Arrival
                 </Label>
@@ -560,7 +637,7 @@ export default function EditProduct() {
                 />
               </div>
               <div className="flex items-center space-x-2">
-                <Label htmlFor="isSlider" className="text-gray-900 font-medium">
+                <Label htmlFor="isSlider" className="text-foreground font-medium">
                   Slider
                 </Label>
                 <Switch
@@ -571,7 +648,7 @@ export default function EditProduct() {
                 />
               </div>
               <div className="flex items-center space-x-2">
-                <Label htmlFor="isActive" className="text-gray-900 font-medium">
+                <Label htmlFor="isActive" className="text-foreground font-medium">
                   Active
                 </Label>
                 <Switch
@@ -584,11 +661,11 @@ export default function EditProduct() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="mainImage" className="text-gray-900 font-medium">
+              <Label htmlFor="mainImage" className="text-foreground font-medium">
                 Main Image
               </Label>
               <div className="flex items-center space-x-3">
-                <Avatar className="h-16 w-16 border-2 border-gray-200 shadow-sm">
+                <Avatar className="h-16 w-16 border-2 border-border shadow-sm">
                   {mainImage ? (
                     <AvatarImage
                       src={mainImage}
@@ -596,7 +673,7 @@ export default function EditProduct() {
                       className="object-cover"
                     />
                   ) : (
-                    <AvatarFallback className="bg-gray-200 text-gray-600 font-semibold">
+                    <AvatarFallback className="bg-muted text-muted-foreground font-semibold">
                       <ImagePlus className="h-8 w-8" />
                     </AvatarFallback>
                   )}
@@ -605,7 +682,7 @@ export default function EditProduct() {
                   type="button"
                   variant="outline"
                   onClick={() => setMainImageViewerOpen(true)}
-                  className="flex-grow justify-start border-gray-300 hover:bg-gray-100 rounded-lg font-medium shadow-sm transition-colors text-gray-700"
+                  className="flex-grow justify-start border-border hover:bg-muted rounded-lg font-medium shadow-sm transition-colors text-foreground"
                 >
                   {mainImage ? (
                     <span className="truncate">
@@ -638,14 +715,14 @@ export default function EditProduct() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="images" className="text-gray-900 font-medium">
+              <Label htmlFor="images" className="text-foreground font-medium">
                 Additional Images (up to 5)
               </Label>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setImagesViewerOpen(true)}
-                className="w-full justify-start border-gray-300 hover:bg-gray-100 rounded-lg font-medium shadow-sm transition-colors text-gray-700"
+                className="w-full justify-start border-border hover:bg-muted rounded-lg font-medium shadow-sm transition-colors text-foreground"
               >
                 {images.length > 0 ? (
                   `${images.length} image(s) selected`
@@ -657,13 +734,13 @@ export default function EditProduct() {
                 )}
               </Button>
               {images.length > 0 && (
-                <div className="flex flex-wrap gap-3 mt-3 p-2 border border-gray-200 rounded-lg bg-gray-50">
+                <div className="flex flex-wrap gap-3 mt-3 p-2 border border-border rounded-lg bg-muted">
                   {images.map((url, index) => (
                     <div key={index} className="relative group flex-shrink-0">
                       <img
                         src={url}
                         alt={`Additional image ${index + 1}`}
-                        className="h-20 w-20 object-cover rounded-md border border-gray-300 shadow-sm"
+                        className="h-20 w-20 object-cover rounded-md border border-border shadow-sm"
                       />
                       <Button
                         type="button"
@@ -685,8 +762,10 @@ export default function EditProduct() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => router.push("/dashboard/product/manage")}
-                className="border-gray-300 bg-white text-gray-900 hover:bg-gray-100 rounded-lg font-medium shadow-sm transition-all duration-200"
+                onClick={() =>
+                  confirmLeave(() => router.push("/dashboard/product/manage"))
+                }
+                className="border-border bg-card text-foreground hover:bg-muted rounded-lg font-medium shadow-sm transition-all duration-200"
                 disabled={submitting}
               >
                 Cancel

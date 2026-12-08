@@ -167,7 +167,7 @@ const ReviewManager = () => {
               <div className="flex items-center space-x-2 w-full md:w-auto">
                 <label
                   htmlFor="review-filter"
-                  className="text-sm font-medium text-gray-700 whitespace-nowrap"
+                  className="text-sm font-medium text-foreground whitespace-nowrap"
                 >
                   Filter by Status:
                 </label>
@@ -185,7 +185,7 @@ const ReviewManager = () => {
               <div className="flex items-center space-x-2 w-full md:w-auto">
                 <label
                   htmlFor="email-search"
-                  className="text-sm font-medium text-gray-700 whitespace-nowrap"
+                  className="text-sm font-medium text-foreground whitespace-nowrap"
                 >
                   Search by Email:
                 </label>
@@ -209,7 +209,7 @@ const ReviewManager = () => {
                 <Skeleton className="h-[50px] w-full" />
               </div>
             ) : reviews.length === 0 ? (
-              <div className="text-center text-gray-500 py-12">
+              <div className="text-center text-muted-foreground py-12">
                 <p className="text-lg">No reviews found for this filter.</p>
               </div>
             ) : (
@@ -280,7 +280,7 @@ const ReviewManager = () => {
                               <DialogHeader>
                                 <DialogTitle>Review Content</DialogTitle>
                               </DialogHeader>
-                              <div className="p-4 text-sm text-gray-700">
+                              <div className="p-4 text-sm text-foreground">
                                 <p>{review.content}</p>
                               </div>
                             </DialogContent>
@@ -343,11 +343,11 @@ const ReviewManager = () => {
                               </DialogContent>
                             </Dialog>
                           ) : (
-                            <span className="text-gray-400">No images</span>
+                            <span className="text-muted-foreground">No images</span>
                           )}
                         </TableCell>
                         <TableCell>
-                          {new Date(review.createdAt).toLocaleDateString()}
+                          {new Date(review.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end space-x-2">
@@ -415,7 +415,7 @@ const ReviewManager = () => {
               >
                 Previous
               </Button>
-              <span className="text-sm text-gray-600">
+              <span className="text-sm text-muted-foreground">
                 Page {currentPage} of {totalPages}
               </span>
               <Button

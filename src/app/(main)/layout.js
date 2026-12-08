@@ -137,10 +137,13 @@ export default function MainLayout({ children }) {
       <EcommerceHeader />
 <ClickToTop/>
 {/* <FloatingMessenger/> */}
-      <main className="main-content overflow-x-hidden">
-      
-          {children}
-     
+      {/* The bottom nav is `fixed`, so it sits on top of page content. Without
+          this padding the last 56px of every mobile page was unreachable —
+          the cart's checkout button, checkout's place-order button, a
+          product's add-to-cart. The safe-area inset keeps it clear of the
+          iPhone home indicator too. */}
+      <main className="main-content overflow-x-hidden pb-[calc(var(--bottom-nav-height)+env(safe-area-inset-bottom))] md:pb-0">
+        {children}
       </main>
 
       <Footer />

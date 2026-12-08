@@ -1,40 +1,39 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { ShoppingBag } from "lucide-react";
 
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 
-import { ShoppingBag } from "lucide-react";
-
+/**
+ * Store identity in the sidebar header, linking back to the overview.
+ *
+ * This was previously a DropdownMenu with a trigger and no content — it looked
+ * interactive but nothing opened when you clicked it. There is only one store,
+ * so it is a link rather than a switcher.
+ */
 export function TeamSwitcher() {
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton
-              size="lg"
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-            >
-              <div className="bg-sidebar-primary text-sidebar-primary-foreground flex aspect-square size-8 items-center justify-center rounded-lg">
-                <ShoppingBag className="size-4" />
-              </div>
-              <div className="grid flex-1 text-left text-sm leading-tight">
-                <h2 className="font-bold text-md capitalize  ">
-                  Admin Dashboard
-                </h2>
-              </div>
-            </SidebarMenuButton>
-          </DropdownMenuTrigger>
-        </DropdownMenu>
+        <SidebarMenuButton size="lg" asChild>
+          <Link href="/dashboard">
+            <div className="bg-sidebar-primary text-sidebar-primary-foreground flex aspect-square size-8 items-center justify-center rounded-lg">
+              <ShoppingBag className="size-4" />
+            </div>
+            <div className="grid flex-1 text-left leading-tight">
+              <span className="truncate text-sm font-semibold">BD STORE</span>
+              <span className="truncate text-xs text-muted-foreground">
+                Admin
+              </span>
+            </div>
+          </Link>
+        </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>
   );

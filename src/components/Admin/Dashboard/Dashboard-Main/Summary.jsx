@@ -21,6 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
   Select,
@@ -33,6 +34,8 @@ import Image from "next/image";
 
 export default function Summary() {
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [period, setPeriod] = useState("all-time");
   const [dashboardData, setDashboardData] = useState({
     summary: {
@@ -49,10 +52,20 @@ export default function Summary() {
   useEffect(() => {
     const fetchDashboardData = async () => {
       setLoading(true);
+      setError(null);
       try {
         const summaryResponse = await fetch(
           `/api/admin/dashboard/summary?period=${period}`
         );
+
+        // Without this the failure fell through and the page rendered ৳0,
+        // which reads as "no sales" rather than "the request failed".
+        if (!summaryResponse.ok) {
+          throw new Error(
+            `Request failed with status ${summaryResponse.status}`
+          );
+        }
+
         const summaryData = await summaryResponse.json();
 
         setDashboardData({
@@ -66,15 +79,16 @@ export default function Summary() {
           topSellingProduct: summaryData.topSellingProduct,
           lowStockProducts: summaryData.lowStockProducts,
         });
-      } catch (error) {
-        console.error("Failed to fetch dashboard data:", error);
+      } catch (err) {
+        console.error("Failed to fetch dashboard data:", err);
+        setError(err.message || "Could not load dashboard data.");
       } finally {
         setLoading(false);
       }
     };
 
     fetchDashboardData();
-  }, [period]);
+  }, [period, reloadKey]);
 
   const formatCurrency = (amount) => {
     return new Intl.NumberFormat("en-BD", {
@@ -100,16 +114,39 @@ export default function Summary() {
 
   if (loading) {
     return (
-      <div className="flex justify-center items-center min-h-screen">
-        <Loader2 className="h-10 w-10 animate-spin text-cyan-500" />
+      <div className="flex min-h-[40vh] items-center justify-center">
+        <Loader2 className="h-10 w-10 animate-spin text-primary" />
       </div>
     );
   }
 
+  if (error) {
+    return (
+      <Card className="border-destructive/40">
+        <CardHeader className="flex flex-row items-center gap-2">
+          <AlertTriangle className="h-5 w-5 text-destructive" />
+          <CardTitle className="text-base">
+            Could not load the dashboard
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">{error}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setReloadKey((key) => key + 1)}
+          >
+            Try again
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
-    <div className="p-6 space-y-8">
-      <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold tracking-tight">
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
           Dashboard Overview
         </h1>
         <Select value={period} onValueChange={setPeriod}>

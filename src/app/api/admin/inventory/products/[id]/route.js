@@ -20,20 +20,23 @@ async function getOwnedProduct(id, userId) {
 
 export async function GET(req, { params }) {
   try {
+    // Next 15 passes params as a promise to route handlers.
+    const { id } = await params;
+
     const current = await getCurrentUser();
 
     if (!current) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }
 
-    const { error, status } = await getOwnedProduct(params.id, current.id);
+    const { error, status } = await getOwnedProduct(id, current.id);
 
     if (error) {
       return NextResponse.json({ error }, { status });
     }
 
     const product = await prisma.inventoryProduct.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: {
         sales: {
           orderBy: { createdAt: "desc" },
@@ -81,13 +84,16 @@ export async function GET(req, { params }) {
 
 export async function PATCH(req, { params }) {
   try {
+    // Next 15 passes params as a promise to route handlers.
+    const { id } = await params;
+
     const current = await getCurrentUser();
 
     if (!current) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }
 
-    const owned = await getOwnedProduct(params.id, current.id);
+    const owned = await getOwnedProduct(id, current.id);
 
     if (owned.error) {
       return NextResponse.json({ error: owned.error }, { status: owned.status });
@@ -169,7 +175,7 @@ export async function PATCH(req, { params }) {
     }
 
     const updated = await prisma.inventoryProduct.update({
-      where: { id: params.id },
+      where: { id },
       data,
     });
 
@@ -189,13 +195,16 @@ export async function PATCH(req, { params }) {
 
 export async function DELETE(req, { params }) {
   try {
+    // Next 15 passes params as a promise to route handlers.
+    const { id } = await params;
+
     const current = await getCurrentUser();
 
     if (!current) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }
 
-    const owned = await getOwnedProduct(params.id, current.id);
+    const owned = await getOwnedProduct(id, current.id);
 
     if (owned.error) {
       return NextResponse.json({ error: owned.error }, { status: owned.status });
@@ -206,7 +215,7 @@ export async function DELETE(req, { params }) {
 
     if (hard) {
       const salesCount = await prisma.inventorySale.count({
-        where: { productId: params.id },
+        where: { productId: id },
       });
 
       if (salesCount > 0) {
@@ -219,7 +228,7 @@ export async function DELETE(req, { params }) {
       }
 
       await prisma.inventoryProduct.delete({
-        where: { id: params.id },
+        where: { id },
       });
 
       return NextResponse.json({
@@ -228,7 +237,7 @@ export async function DELETE(req, { params }) {
     }
 
     await prisma.inventoryProduct.update({
-      where: { id: params.id },
+      where: { id },
       data: { isActive: false },
     });
 

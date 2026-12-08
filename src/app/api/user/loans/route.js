@@ -13,6 +13,7 @@
 
 import { NextResponse }   from "next/server";
 import { getCurrentUser } from "@/lib/user";
+import { withSignedLoanDocuments } from "@/lib/loan-documents";
 import { prisma }         from "@/lib/prisma";
 import { f2 }             from "@/lib/loan-utils";
 
@@ -66,7 +67,9 @@ export async function GET(req) {
       const nextDue          = (loan.installments || []).find((i) => !["PAID","WAIVED"].includes(i.status)) || null;
 
       return {
-        ...loan,
+        // Documents are private objects on ImageKit; the stored URL alone will
+        // not load. Signed here, per response, with a short expiry.
+        ...withSignedLoanDocuments(loan),
         totalCollected,
         totalOutstanding,
         paidInstallments:  paidCount,

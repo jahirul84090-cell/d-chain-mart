@@ -24,6 +24,7 @@
 import { NextResponse } from "next/server";
 import ImageKit from "imagekit";
 import { getCurrentUser } from "@/lib/user";
+import { loanDocumentFolder } from "@/lib/loan-documents";
 
 export const runtime = "nodejs";
 
@@ -128,15 +129,35 @@ export async function POST(req) {
     const fileName = `loan_${documentType}_${current.id}_${Date.now()}.${ext}`;
 
     // ── Upload to ImageKit ──
+    //
+    // `isPrivateFile: true` is the control that matters here. These are NID
+    // scans and selfies; uploaded public they were readable by URL alone, with
+    // no session, no expiry and no way to revoke. Private means ImageKit serves
+    // them only against a signature minted with the private key, which stays on
+    // the server — see lib/loan-documents.js, which does the signing on the way
+    // back out to the dashboard.
+    //
+    // `useUniqueFileName: true` for two reasons. The name embeds a millisecond
+    // timestamp, so with unique names off, two uploads of the same document type
+    // in the same millisecond silently overwrote each other. And a name an
+    // attacker can predict is a name they can probe; the suffix removes the
+    // guess entirely.
     const uploaded = await imagekit.upload({
       file: buffer,
       fileName,
-      folder: `/loans/${current.id}`,
-      useUniqueFileName: false,
+      folder: loanDocumentFolder(current.id),
+      useUniqueFileName: true,
       tags: ["loan", documentType, String(current.id)],
-      isPrivateFile: false,
+      isPrivateFile: true,
     });
 
+    // `url` is the canonical, unsigned URL — this is what /api/loans/apply
+    // validates and what LoanDocument.url stores. A signed URL must never be
+    // persisted: the signature expires and the row would rot.
+    //
+    // The apply form previews the file from a local createObjectURL, so no
+    // readable URL is needed here; nothing in the response can be rendered
+    // directly, by design.
     return NextResponse.json({
       url: uploaded.url,
       fileId: uploaded.fileId,

@@ -157,9 +157,9 @@ export default function CategoryManagement() {
   return (
     <div className="container mx-auto p-6 max-w-7xl">
       <Card className="shadow-lg">
-        <CardHeader className="bg-gray-50 border-b">
+        <CardHeader className="bg-muted border-b">
           <div className="flex justify-between items-center">
-            <CardTitle className="text-2xl font-semibold text-gray-800">
+            <CardTitle className="text-2xl font-semibold text-foreground">
               Category Management
             </CardTitle>
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
@@ -191,7 +191,7 @@ export default function CategoryManagement() {
                             <Input
                               {...field}
                               placeholder="Category name"
-                              className="border-gray-300"
+                              className="border-border"
                             />
                           </FormControl>
                           <FormMessage />
@@ -209,7 +209,7 @@ export default function CategoryManagement() {
                             <Input
                               {...field}
                               placeholder="category-slug"
-                              className="border-gray-300"
+                              className="border-border"
                             />
                           </FormControl>
                           <FormMessage />
@@ -227,7 +227,7 @@ export default function CategoryManagement() {
                               <Input
                                 {...field}
                                 placeholder="Select an image"
-                                className="border-gray-300"
+                                className="border-border"
                                 readOnly
                               />
                               <Button
@@ -286,7 +286,7 @@ export default function CategoryManagement() {
               ))}
             </div>
           ) : categories.length === 0 ? (
-            <div className="text-center text-gray-500 py-6">
+            <div className="text-center text-muted-foreground py-6">
               No categories found
             </div>
           ) : (
@@ -314,15 +314,15 @@ export default function CategoryManagement() {
                         </AvatarFallback>
                       </Avatar>
                     )}
-                    <CardTitle className="text-lg font-semibold text-gray-800">
+                    <CardTitle className="text-lg font-semibold text-foreground">
                       {category.name}
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <p className="text-gray-600">
+                    <p className="text-muted-foreground">
                       <span className="font-medium">Slug:</span> {category.slug}
                     </p>
-                    <p className="text-gray-600">
+                    <p className="text-muted-foreground">
                       <span className="font-medium">Image:</span>{" "}
                       {category.imageUrl ? (
                         <a
@@ -344,7 +344,7 @@ export default function CategoryManagement() {
                         <Button
                           variant="outline"
                           onClick={() => openEditDialog(category)}
-                          className="border-gray-300"
+                          className="border-border"
                           disabled={updatingCategoryId === category.id}
                         >
                           {updatingCategoryId === category.id ? (
@@ -379,7 +379,7 @@ export default function CategoryManagement() {
                                     <Input
                                       {...field}
                                       placeholder="Category name"
-                                      className="border-gray-300"
+                                      className="border-border"
                                     />
                                   </FormControl>
                                   <FormMessage />
@@ -397,7 +397,7 @@ export default function CategoryManagement() {
                                     <Input
                                       {...field}
                                       placeholder="category-slug"
-                                      className="border-gray-300"
+                                      className="border-border"
                                     />
                                   </FormControl>
                                   <FormMessage />
@@ -415,7 +415,7 @@ export default function CategoryManagement() {
                                       <Input
                                         {...field}
                                         placeholder="Select an image"
-                                        className="border-gray-300"
+                                        className="border-border"
                                         readOnly
                                       />
                                       <Button

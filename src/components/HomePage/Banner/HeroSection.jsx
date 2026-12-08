@@ -8,6 +8,7 @@ import useEmblaCarousel from "embla-carousel-react";
 import Autoplay from "embla-carousel-autoplay";
 import Link from "next/link";
 import { motion } from "framer-motion";
+import { formatBdt } from "@/lib/format";
 
 // Animation variants for the text content
 const contentVariants = {
@@ -30,20 +31,31 @@ const itemVariants = {
 };
 
 // Updated DotButton for primary theme consistency
-const DotButton = ({ selected, onClick }) => (
+// Every dot used to carry the same "Go to slide" label, so a screen reader
+// heard an indistinguishable list.
+const DotButton = ({ selected, onClick, index, total }) => (
   <button
+    type="button"
     className={`w-2.5 h-2.5 rounded-full mx-1.5 transition-all duration-300 ring-2 ring-white/70 ${
       selected
         ? "bg-primary scale-125 ring-offset-2 ring-offset-black/50"
         : "bg-gray-300/70 hover:bg-white/90"
     }`}
     onClick={onClick}
-    aria-label="Go to slide"
+    aria-label={`Go to slide ${index + 1} of ${total}`}
+    aria-current={selected ? "true" : undefined}
   />
 );
 
 export default function HeroSection({ sliderProducts }) {
-  const autoplayOptions = useRef({ delay: 5000, stopOnInteraction: true });
+  // `stopOnInteraction: true` killed autoplay permanently after any click,
+  // including a dot. Pausing on hover/interaction and resuming is the usual
+  // expectation for a promotional hero.
+  const autoplayOptions = useRef({
+    delay: 5000,
+    stopOnInteraction: false,
+    stopOnMouseEnter: true,
+  });
   const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true }, [
     Autoplay(autoplayOptions.current),
   ]);
@@ -54,16 +66,14 @@ export default function HeroSection({ sliderProducts }) {
     setSelectedIndex(emblaApi.selectedScrollSnap());
   }, [emblaApi]);
 
+  // The old effect registered a resize listener, then returned early when
+  // `emblaApi` was still null — so the cleanup never ran and the listener
+  // leaked on every mount. It maintained a `--vh` custom property that
+  // nothing ever read; the container hardcoded `90vh`. `svh` solves the
+  // mobile-chrome jump directly, so the handler is gone entirely.
   useEffect(() => {
-    const handleResize = () => {
-      let vh = window.innerHeight * 0.01;
-      document.documentElement.style.setProperty("--vh", `${vh}px`);
-    };
-
-    handleResize();
-    window.addEventListener("resize", handleResize);
-
     if (!emblaApi) return;
+
     onSelect();
     emblaApi.on("select", onSelect);
     emblaApi.on("reInit", onSelect);
@@ -71,7 +81,6 @@ export default function HeroSection({ sliderProducts }) {
     return () => {
       emblaApi.off("select", onSelect);
       emblaApi.off("reInit", onSelect);
-      window.removeEventListener("resize", handleResize);
     };
   }, [emblaApi, onSelect]);
 
@@ -83,12 +92,15 @@ export default function HeroSection({ sliderProducts }) {
     () => emblaApi && emblaApi.scrollNext(),
     [emblaApi]
   );
+  const scrollTo = useCallback(
+    (index) => emblaApi && emblaApi.scrollTo(index),
+    [emblaApi]
+  );
 
   return (
-    <div
-      className="w-full relative overflow-hidden"
-      style={{ height: "90vh", minHeight: "600px" }}
-    >
+    // `90vh` jumps as mobile browser chrome shows and hides; `svh` is stable.
+    // The 600px floor made the hero taller than a landscape phone viewport.
+    <div className="relative w-full overflow-hidden h-[85svh] min-h-[460px] max-h-[900px]">
       {/* Slider */}
       <div
         className="embla__viewport h-full"
@@ -97,23 +109,36 @@ export default function HeroSection({ sliderProducts }) {
         aria-roledescription="carousel"
         aria-label="Product and promotion gallery"
       >
-        <div className="embla__container h-full flex" aria-live="polite">
+        {/* `aria-live="polite"` announced every autoplay transition, forever. */}
+        <div className="embla__container h-full flex">
           {sliderProducts.map((slide, index) => (
             <div
               className="embla__slide flex-[0_0_100%] h-full relative"
               key={slide.id}
             >
               {/* Background Image - Use motion.div wrapper for hover animation */}
+              {/* The zoom is gated to devices that can actually hover — on
+                  touch there is no hover-out, so it stuck mid-zoom. */}
               <motion.div
                 className="absolute inset-0"
-                whileHover={{ scale: 1.05 }} // Subtle zoom on hover
+                whileHover={
+                  typeof window !== "undefined" &&
+                  window.matchMedia("(hover: hover)").matches
+                    ? { scale: 1.05 }
+                    : undefined
+                }
                 transition={{ duration: 0.5, ease: "easeInOut" }}
               >
                 <Image
                   src={slide.mainImage}
                   alt={slide.name}
                   fill
-                  priority
+                  // `priority` on every slide preloaded the whole carousel,
+                  // competing with the image actually on screen and hurting
+                  // LCP rather than helping it.
+                  priority={index === 0}
+                  loading={index === 0 ? undefined : "lazy"}
+                  sizes="100vw"
                   className="object-cover object-center"
                 />
               </motion.div>
@@ -131,39 +156,48 @@ export default function HeroSection({ sliderProducts }) {
                 <div className="max-w-3xl text-white space-y-7 z-10">
                   {/* Title */}
                   <motion.h1
-                    className="text-5xl lg:text-7xl font-extrabold leading-tight tracking-tight drop-shadow-lg"
+                    className="text-3xl sm:text-5xl lg:text-7xl font-extrabold leading-tight tracking-tight drop-shadow-lg"
                     variants={itemVariants}
                   >
                     {slide.name}
                   </motion.h1>
 
                   {/* Description */}
-                  <motion.p
-                    className="text-xl md:text-2xl text-gray-100 font-light drop-shadow"
-                    variants={itemVariants}
-                  >
-                    {slide.shortDescription}
-                  </motion.p>
+                  {/* Was `slide.shortDescription`. The column is
+                      `shortdescription`, so this rendered empty on every
+                      slide while still reserving its vertical space. */}
+                  {slide.shortdescription && (
+                    <motion.p
+                      className="text-base sm:text-xl md:text-2xl text-gray-100 font-light drop-shadow line-clamp-3"
+                      variants={itemVariants}
+                    >
+                      {slide.shortdescription}
+                    </motion.p>
+                  )}
 
                   {/* Button and Price */}
                   <motion.div
                     className="flex flex-col sm:flex-row items-start gap-6 pt-6"
                     variants={itemVariants}
                   >
-                    <Link href={`/${slide.slug}`} legacyBehavior passHref>
-                      <Button className="w-fit bg-primary text-primary-foreground px-10 py-3 md:py-7 rounded-lg text-lg font-bold uppercase tracking-wider shadow-xl hover:bg-primary/90 transition-all duration-300 ring-2 ring-transparent hover:ring-white/50">
-                        Shop Now
-                      </Button>
-                    </Link>
+                    {/* `legacyBehavior` rendered <button href="…">: invalid
+                        HTML, no middle-click, no open-in-new-tab, and nothing
+                        for a crawler to follow on the homepage's main CTA. */}
+                    <Button
+                      asChild
+                      className="w-fit bg-primary text-primary-foreground px-10 py-3 md:py-7 rounded-lg text-lg font-bold uppercase tracking-wider shadow-xl hover:bg-primary/90 transition-all duration-300 ring-2 ring-transparent hover:ring-white/50"
+                    >
+                      <Link href={`/${slide.slug}`}>Shop Now</Link>
+                    </Button>
 
                     {/* Price styling refined for emphasis */}
                     <div className="flex items-center text-white font-sans">
-                      <span className="text-4xl font-extrabold">
-                        ৳{slide.price}
+                      <span className="text-2xl sm:text-4xl font-extrabold">
+                        {formatBdt(slide.price)}
                       </span>
-                      {slide.oldPrice && (
-                        <span className="line-through text-gray-400 text-xl ml-4 opacity-80">
-                          ৳{slide.oldPrice}
+                      {slide.oldPrice > 0 && (
+                        <span className="line-through text-gray-300 text-lg sm:text-xl ml-4 opacity-80">
+                          {formatBdt(slide.oldPrice)}
                         </span>
                       )}
                     </div>
@@ -198,8 +232,10 @@ export default function HeroSection({ sliderProducts }) {
         {sliderProducts.map((_, index) => (
           <DotButton
             key={index}
+            index={index}
+            total={sliderProducts.length}
             selected={index === selectedIndex}
-            onClick={() => emblaApi.scrollTo(index)}
+            onClick={() => scrollTo(index)}
           />
         ))}
       </div>

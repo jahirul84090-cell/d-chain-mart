@@ -76,7 +76,12 @@ const FeaturedProductCard = ({
     e.stopPropagation();
     setAddCart(true);
     if (isLoggedIn) {
-      await onAdd(product.id, 1, selectedSize, selectedColor);
+      await onAdd(product.id, 1, selectedSize, selectedColor, {
+        name: product.name,
+        price: product.price,
+        image: product.mainImage,
+        slug: product.slug,
+      });
       setAddCart(false);
     } else {
       toast.error("Please log in to add to cart.");
@@ -130,8 +135,7 @@ const FeaturedProductCard = ({
           alt={product?.name || "Product image"}
           width={400}
           height={400}
-          objectFit="contain"
-          className="max-h-[300px] md:max-h-full"
+          className="max-h-[300px] object-contain md:max-h-full"
         />
       </div>
 
@@ -386,8 +390,7 @@ const SmallProductCard = ({ product }) => {
           src={product?.mainImage}
           alt={product?.name || "Product image"}
           fill
-          objectFit="contain"
-          className="rounded-lg bg-gray-50"
+          className="rounded-lg bg-muted object-contain"
         />
         <TooltipProvider>
           <Tooltip>

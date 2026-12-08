@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/user";
+import { PUBLIC_PRODUCT_SELECT } from "@/lib/productSelect";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(request) {
@@ -14,7 +15,8 @@ export async function GET(request) {
     const wishlist = await prisma.wishlist.findUnique({
       where: { userId },
       include: {
-        products: true,
+        // `products: true` returned buyingPrice to the customer.
+        products: { select: PUBLIC_PRODUCT_SELECT },
       },
     });
 
@@ -105,7 +107,8 @@ export async function PATCH(request) {
         products: { connect: { id: productId } },
       },
       include: {
-        products: true,
+        // `products: true` returned buyingPrice to the customer.
+        products: { select: PUBLIC_PRODUCT_SELECT },
       },
     });
 
@@ -148,15 +151,37 @@ export async function DELETE(request) {
           products: { disconnect: { id: productId } },
         },
         include: {
-          products: true,
+          // `products: true` returned buyingPrice to the customer.
+          products: { select: PUBLIC_PRODUCT_SELECT },
         },
       });
       return NextResponse.json(updatedWishlist);
     } else {
-      const deletedWishlist = await prisma.wishlist.delete({
+      // Disconnect every product rather than deleting the Wishlist row.
+      // Dropping the row meant the next add had to recreate it, and anything
+      // holding the old wishlist id was left pointing at nothing.
+      const existing = await prisma.wishlist.findUnique({
         where: { userId },
+        select: { products: { select: { id: true } } },
       });
-      return NextResponse.json(deletedWishlist);
+
+      if (!existing) {
+        return NextResponse.json({ userId, products: [] }, { status: 200 });
+      }
+
+      const cleared = await prisma.wishlist.update({
+        where: { userId },
+        data: {
+          products: {
+            disconnect: existing.products.map((product) => ({ id: product.id })),
+          },
+        },
+        include: {
+          products: { select: PUBLIC_PRODUCT_SELECT },
+        },
+      });
+
+      return NextResponse.json(cleared);
     }
   } catch (error) {
     console.error("Error deleting from wishlist:", error);

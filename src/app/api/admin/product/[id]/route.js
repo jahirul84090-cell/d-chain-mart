@@ -1,19 +1,29 @@
 // app/api/admin/products/[id]/route.js
 import { prisma } from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/user";
+import { isAdminUser } from "@/lib/loan-utils";
+import { productProjection } from "@/lib/productSelect";
 import { NextResponse } from "next/server";
 
 export async function GET(request, { params }) {
-  const p = await params;
-  const { id } = p;
+  const { id } = await params;
 
   try {
+    // Public GET (see the whitelist in src/middleware.js): cost columns are
+    // withheld unless the caller is staff. The dashboard product editor loads
+    // this endpoint and needs buyingPrice to populate its form.
+    const isAdmin = isAdminUser(await getCurrentUser());
+
     const product = await prisma.product.findUnique({
       where: { id },
-      include: {
-        category: { select: { name: true } },
-        images: { select: { url: true } },
-        reviews: { select: { rating: true } },
-      },
+      ...productProjection({
+        isAdmin,
+        relations: {
+          category: { select: { name: true } },
+          images: { select: { url: true } },
+          reviews: { select: { rating: true } },
+        },
+      }),
     });
 
     if (!product) {

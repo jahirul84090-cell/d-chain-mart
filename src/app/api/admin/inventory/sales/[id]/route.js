@@ -4,6 +4,9 @@ import { prisma } from "@/lib/prisma";
 
 export async function DELETE(req, { params }) {
   try {
+    // Next 15 passes params as a promise to route handlers.
+    const { id } = await params;
+
     const current = await getCurrentUser();
 
     if (!current) {
@@ -12,7 +15,7 @@ export async function DELETE(req, { params }) {
 
     const sale = await prisma.inventorySale.findUnique({
       where: {
-        id: params.id,
+        id,
       },
     });
 
@@ -30,7 +33,7 @@ export async function DELETE(req, { params }) {
     await prisma.$transaction([
       prisma.inventorySale.delete({
         where: {
-          id: params.id,
+          id,
         },
       }),
 

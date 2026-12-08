@@ -1,51 +1,86 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
-  CardDescription,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import {
-  Loader2,
-  PlusCircle,
-  Trash2,
-  Save,
-  Users,
-  Truck,
-  ShoppingCart,
-  DollarSign,
-  CreditCard,
-  MapPin,
-} from "lucide-react";
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-
 import { Combobox } from "@/components/ui/combobox";
+import {
+  AlertTriangle,
+  CreditCard,
+  Loader2,
+  MapPin,
+  PlusCircle,
+  ReceiptText,
+  RefreshCw,
+  Save,
+  ShoppingCart,
+  Trash2,
+  Truck,
+  Users,
+} from "lucide-react";
+import { toast } from "react-toastify";
+import { formatBdt } from "@/lib/format";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
-// Helper function for currency formatting (Bangladeshi Taka - BDT)
-const formatCurrency = (amount) => {
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// The catalogue is pulled in pages because /api/admin/product defaults to a
+// page size of 20. The picker used to fetch it with no parameters at all, so
+// only the 20 most recent products could ever be invoiced.
+const PRODUCT_FETCH_PAGE_SIZE = 200;
+const PRODUCT_FETCH_PAGE_CAP = 10;
+
+function newLineItem() {
+  return {
+    // Date.now() collides when two lines are added inside the same millisecond,
+    // which yields duplicate React keys.
+    id:
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `line-${Math.random().toString(36).slice(2)}`,
+    productId: "",
+    quantity: 1,
+    price: "",
+  };
+}
+
+function FieldError({ children }) {
+  if (!children) return null;
   return (
-    (amount || 0).toLocaleString("en-BD", {
-      style: "currency",
-      currency: "BDT",
-    }) || "৳0.00"
+    <p className="flex items-center gap-1 text-xs font-medium text-red-600 dark:text-red-400">
+      <AlertTriangle className="h-3 w-3 shrink-0" />
+      {children}
+    </p>
   );
-};
+}
 
-// --- Component Start ---
+function SectionCard({ icon: Icon, title, children, className = "" }) {
+  return (
+    <Card className={`border-border bg-card shadow-sm ${className}`}>
+      <CardHeader className="border-b border-border pb-4">
+        <CardTitle className="flex items-center text-base font-bold text-foreground">
+          <Icon className="mr-2 h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+          {title}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4 pt-5">{children}</CardContent>
+    </Card>
+  );
+}
 
 export default function ManualInvoiceCreatorPage() {
   const router = useRouter();
 
-  // --- State Management (Omitted for brevity) ---
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [shippingStreet, setShippingStreet] = useState("");
@@ -54,570 +89,789 @@ export default function ManualInvoiceCreatorPage() {
   const [shippingZipCode, setShippingZipCode] = useState("");
   const [shippingCountry, setShippingCountry] = useState("");
   const [shippingPhoneNumber, setShippingPhoneNumber] = useState("");
-  const [lineItems, setLineItems] = useState([
-    {
-      id: Date.now(),
-      productId: "",
-      productName: "",
-      quantity: 1,
-      price: 0,
-      snapshot: {},
-    },
-  ]);
-  const [deliveryFee, setDeliveryFee] = useState(0);
-  const [selectedPaymentMethodName, setSelectedPaymentMethodMethodName] =
-    useState("");
+
+  const [lineItems, setLineItems] = useState([newLineItem()]);
+  const [deliveryFee, setDeliveryFee] = useState("0");
+  const [paymentMethodName, setPaymentMethodName] = useState("");
+
+  const [products, setProducts] = useState([]);
+  const [paymentMethods, setPaymentMethods] = useState([]);
+  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
+  const [isLoadingPaymentMethods, setIsLoadingPaymentMethods] = useState(true);
+  const [productsError, setProductsError] = useState(null);
+  const [paymentMethodsError, setPaymentMethodsError] = useState(null);
+  const [catalogueTruncated, setCatalogueTruncated] = useState(false);
+  const [referenceToken, setReferenceToken] = useState(0);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
 
-  const [availableProducts, setAvailableProducts] = useState([]);
-  const [availablePaymentMethods, setAvailablePaymentMethods] = useState([]);
-  const [isLoadingProducts, setIsLoadingProducts] = useState(false);
-  const [isLoadingPaymentMethods, setIsLoadingPaymentMethods] = useState(false);
+  const isDirty =
+    Boolean(
+      customerEmail ||
+        customerName ||
+        shippingStreet ||
+        shippingCity ||
+        shippingState ||
+        shippingZipCode ||
+        shippingCountry ||
+        shippingPhoneNumber ||
+        paymentMethodName
+    ) || lineItems.some((item) => item.productId || item.price !== "");
 
-  // Memoized product list for Combobox
-  const productComboboxItems = useMemo(() => {
-    return availableProducts.map((p) => ({
-      label: `${p.name} (${formatCurrency(p.price)})`,
-      value: p.id,
-    }));
-  }, [availableProducts]);
+  const { confirmLeave } = useUnsavedChanges(isDirty && !isSubmitting);
 
-  // Memoized payment methods for Combobox
-  const paymentMethodComboboxItems = useMemo(() => {
-    return availablePaymentMethods.map((pm) => ({
-      label: pm.name,
-      value: pm.name,
-    }));
-  }, [availablePaymentMethods]);
+  // ── Reference data ─────────────────────────────────────────────────────────
 
-  // --- Data Fetching Effects (Omitted for brevity) ---
   useEffect(() => {
-    const fetchProducts = async () => {
+    const controller = new AbortController();
+
+    async function fetchProducts() {
       setIsLoadingProducts(true);
+      setProductsError(null);
+      setCatalogueTruncated(false);
+
       try {
-        const response = await fetch("/api/admin/product");
-        if (!response.ok) {
-          throw new Error("Failed to fetch products.");
-        }
-        const data = await response.json();
-        setAvailableProducts(data.products || []);
+        const collected = [];
+        let page = 1;
+        let total = 0;
+
+        // Walks the pages rather than trusting one default-sized response.
+        do {
+          const params = new URLSearchParams({
+            page: String(page),
+            limit: String(PRODUCT_FETCH_PAGE_SIZE),
+            sortBy: "newest",
+          });
+
+          const res = await fetch(`/api/admin/product?${params}`, {
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error("Failed to load the product catalogue.");
+
+          const data = await res.json();
+          const batch = Array.isArray(data.products) ? data.products : [];
+
+          collected.push(...batch);
+          total = Number(data.total) || collected.length;
+          page += 1;
+
+          if (batch.length === 0) break;
+        } while (
+          collected.length < total &&
+          page <= PRODUCT_FETCH_PAGE_CAP
+        );
+
+        setProducts(collected);
+        setCatalogueTruncated(collected.length < total);
       } catch (error) {
+        if (error.name === "AbortError") return;
         console.error("Error fetching products:", error);
-        toast.error("Failed to load products: " + error.message);
+        setProductsError(error.message);
       } finally {
-        setIsLoadingProducts(false);
+        if (!controller.signal.aborted) setIsLoadingProducts(false);
       }
-    };
+    }
+
     fetchProducts();
-  }, []);
+    return () => controller.abort();
+  }, [referenceToken]);
 
   useEffect(() => {
-    const fetchPaymentMethods = async () => {
+    const controller = new AbortController();
+
+    async function fetchPaymentMethods() {
       setIsLoadingPaymentMethods(true);
+      setPaymentMethodsError(null);
+
       try {
-        const response = await fetch("/api/admin/payment-methods");
-        if (!response.ok) {
-          throw new Error("Failed to fetch payment methods.");
-        }
-        const data = await response.json();
-        setAvailablePaymentMethods(data.paymentMethods || []);
+        const res = await fetch("/api/admin/payment-methods", {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Failed to load payment methods.");
+
+        const data = await res.json();
+        setPaymentMethods(
+          Array.isArray(data.paymentMethods) ? data.paymentMethods : []
+        );
       } catch (error) {
+        if (error.name === "AbortError") return;
         console.error("Error fetching payment methods:", error);
-        toast.error("Failed to load payment methods: " + error.message);
+        setPaymentMethodsError(error.message);
       } finally {
-        setIsLoadingPaymentMethods(false);
+        if (!controller.signal.aborted) setIsLoadingPaymentMethods(false);
       }
-    };
+    }
+
     fetchPaymentMethods();
-  }, []);
+    return () => controller.abort();
+  }, [referenceToken]);
 
-  // --- Handlers ---
-  const handleAddItem = () => {
-    setLineItems([
-      ...lineItems,
-      {
-        id: Date.now(),
-        productId: "",
-        productName: "",
-        quantity: 1,
-        price: 0,
-        snapshot: {},
-      },
-    ]);
-  };
+  const productsById = useMemo(
+    () => new Map(products.map((product) => [product.id, product])),
+    [products]
+  );
 
-  const handleRemoveItem = (id) => {
-    const newLineItems = lineItems.filter((item) => item.id !== id);
-    setLineItems(newLineItems);
-  };
+  const paymentMethodItems = useMemo(
+    () =>
+      paymentMethods.map((method) => ({
+        label: method.name,
+        // The API connects the order by name, and PaymentMethod.name is unique.
+        value: method.name,
+      })),
+    [paymentMethods]
+  );
+
+  // ── Line items ─────────────────────────────────────────────────────────────
+
+  const selectedProductIds = useMemo(
+    () => lineItems.map((item) => item.productId).filter(Boolean),
+    [lineItems]
+  );
+
+  /**
+   * Options for one line, excluding products already chosen on another line.
+   *
+   * OrderItem carries @@unique([orderId, productId]), so the same product twice
+   * in one order is rejected by the API. Removing it from the other pickers
+   * makes that impossible to do by accident instead of surfacing it as a failed
+   * save at the end of a long form.
+   */
+  const productItemsForLine = useCallback(
+    (currentProductId) =>
+      products
+        .filter(
+          (product) =>
+            product.id === currentProductId ||
+            !selectedProductIds.includes(product.id)
+        )
+        .map((product) => {
+          const stock = Number(product.stockAmount) || 0;
+          const parts = [formatBdt(product.price)];
+          parts.push(stock > 0 ? `${stock} in stock` : "out of stock");
+          if (!product.isActive) parts.push("hidden");
+
+          return {
+            label: `${product.name} — ${parts.join(" · ")}`,
+            value: product.id,
+          };
+        }),
+    [products, selectedProductIds]
+  );
+
+  const handleAddItem = () =>
+    setLineItems((previous) => [...previous, newLineItem()]);
+
+  const handleRemoveItem = (id) =>
+    setLineItems((previous) => previous.filter((item) => item.id !== id));
 
   const handleItemChange = (itemId, field, value) => {
-    const newLineItems = [...lineItems];
-    const index = newLineItems.findIndex((item) => item.id === itemId);
+    setLineItems((previous) =>
+      previous.map((item) => {
+        if (item.id !== itemId) return item;
 
-    if (index === -1) return;
+        if (field === "productId") {
+          const product = productsById.get(value);
+          return {
+            ...item,
+            productId: product ? product.id : "",
+            // Seeds the catalogue price, which stays editable — a manual invoice
+            // may legitimately carry a negotiated figure.
+            price: product ? String(product.price ?? "") : "",
+          };
+        }
 
-    if (field === "productId") {
-      const selectedProduct = availableProducts.find((p) => p.id === value);
-      if (selectedProduct) {
-        newLineItems[index].productId = selectedProduct.id;
-        newLineItems[index].productName = selectedProduct.name;
-        newLineItems[index].price = selectedProduct.price || 0;
-        newLineItems[index].snapshot = {
-          id: selectedProduct.id,
-          name: selectedProduct.name,
-          price: selectedProduct.price || 0,
-          imageUrl: selectedProduct.mainImage,
-          category: selectedProduct.category?.name,
-        };
-      } else {
-        newLineItems[index].productId = "";
-        newLineItems[index].productName = "";
-        newLineItems[index].price = 0;
-        newLineItems[index].snapshot = {};
-      }
-    } else if (field === "price" || field === "quantity") {
-      newLineItems[index][field] = +value >= 0 ? +value : 0;
-    } else {
-      newLineItems[index][field] = value;
+        return { ...item, [field]: value };
+      })
+    );
+  };
+
+  // ── Totals ─────────────────────────────────────────────────────────────────
+
+  const subtotal = useMemo(
+    () =>
+      lineItems.reduce((total, item) => {
+        const quantity = Number(item.quantity) || 0;
+        const price = Number(item.price) || 0;
+        return total + quantity * price;
+      }, 0),
+    [lineItems]
+  );
+
+  const parsedDeliveryFee = Number(deliveryFee) || 0;
+  const total = subtotal + parsedDeliveryFee;
+
+  // ── Validation ─────────────────────────────────────────────────────────────
+
+  /**
+   * Field-level validation.
+   *
+   * A single toast listing every possible problem meant reading a paragraph and
+   * then hunting for the offending input. Each message is now attached to the
+   * field it belongs to.
+   */
+  const validate = useCallback(() => {
+    const next = {};
+
+    if (!customerEmail.trim()) next.customerEmail = "An email is required.";
+    else if (!EMAIL_PATTERN.test(customerEmail.trim())) {
+      next.customerEmail = "That does not look like an email address.";
     }
-    setLineItems(newLineItems);
-  };
 
-  // --- Calculations ---
-  const calculateSubtotal = () => {
-    return lineItems.reduce(
-      (total, item) => total + item.quantity * item.price,
-      0
-    );
-  };
+    if (!customerName.trim()) next.customerName = "A customer name is required.";
+    if (!shippingStreet.trim()) next.shippingStreet = "Street is required.";
+    if (!shippingCity.trim()) next.shippingCity = "City is required.";
+    if (!shippingCountry.trim()) next.shippingCountry = "Country is required.";
+    if (!paymentMethodName) next.paymentMethodName = "Choose a payment method.";
 
-  const calculateTotal = () => {
-    const subtotal = calculateSubtotal();
-    const fee = parseFloat(deliveryFee) || 0;
-    return subtotal + fee;
-  };
+    if (!Number.isFinite(parsedDeliveryFee) || parsedDeliveryFee < 0) {
+      next.deliveryFee = "Delivery fee cannot be negative.";
+    }
 
-  // --- Submission Handler (Omitted for brevity) ---
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setIsSubmitting(true);
+    const lineErrors = {};
+    if (lineItems.length === 0) {
+      next.lineItems = "Add at least one line item.";
+    }
 
-    const requiredFields = [
-      customerEmail,
-      customerName,
-      shippingStreet,
-      shippingCity,
-      shippingZipCode,
-      shippingCountry,
-      shippingPhoneNumber,
-      selectedPaymentMethodName,
-    ];
+    lineItems.forEach((item) => {
+      const quantity = Number(item.quantity);
+      const price = Number(item.price);
+      const problems = [];
 
-    const hasEmptyField = requiredFields.some((field) => !field);
-    const hasInvalidLineItem = lineItems.some(
-      (item) => !item.productId || item.quantity <= 0 || item.price <= 0
-    );
-    const hasNoLineItems = lineItems.length === 0;
+      if (!item.productId) problems.push("Select a product.");
+      if (!Number.isInteger(quantity) || quantity <= 0) {
+        problems.push("Quantity must be a whole number above zero.");
+      }
+      // Zero is allowed, matching the API — a promotional line at no charge is
+      // a legitimate thing to invoice.
+      if (item.price === "" || !Number.isFinite(price) || price < 0) {
+        problems.push("Enter a price of zero or more.");
+      }
 
-    if (hasEmptyField || hasInvalidLineItem || hasNoLineItems) {
-      toast.error(
-        "Please complete all customer and shipping fields, and ensure all line items have a selected product, quantity > 0, and price > 0."
-      );
-      setIsSubmitting(false);
+      const product = productsById.get(item.productId);
+      if (product && Number.isInteger(quantity) && quantity > 0) {
+        const stock = Number(product.stockAmount) || 0;
+        if (quantity > stock) {
+          problems.push(`Only ${stock} in stock.`);
+        }
+      }
+
+      if (problems.length > 0) lineErrors[item.id] = problems.join(" ");
+    });
+
+    if (Object.keys(lineErrors).length > 0) next.lines = lineErrors;
+
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  }, [
+    customerEmail,
+    customerName,
+    shippingStreet,
+    shippingCity,
+    shippingCountry,
+    paymentMethodName,
+    parsedDeliveryFee,
+    lineItems,
+    productsById,
+  ]);
+
+  // ── Submit ─────────────────────────────────────────────────────────────────
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+
+    if (!validate()) {
+      toast.error("Please correct the highlighted fields.");
       return;
     }
 
+    setIsSubmitting(true);
+
     const payload = {
-      customerEmail,
-      customerName,
+      customerEmail: customerEmail.trim(),
+      customerName: customerName.trim(),
       shippingAddress: {
-        street: shippingStreet,
-        city: shippingCity,
-        state: shippingState,
-        zipCode: shippingZipCode,
-        country: shippingCountry,
-        phoneNumber: shippingPhoneNumber,
+        street: shippingStreet.trim(),
+        city: shippingCity.trim(),
+        state: shippingState.trim(),
+        zipCode: shippingZipCode.trim(),
+        country: shippingCountry.trim(),
+        phoneNumber: shippingPhoneNumber.trim(),
       },
+      // `productName` and `snapshot` are not sent: the API builds the snapshot
+      // itself from the product row, and ignored these entirely.
       lineItems: lineItems.map((item) => ({
         productId: item.productId,
-        productName: item.productName,
-        quantity: item.quantity,
-        price: item.price,
-        snapshot: item.snapshot,
+        quantity: Number(item.quantity),
+        price: Number(item.price),
       })),
-      deliveryFee: parseFloat(deliveryFee) || 0,
-      paymentMethod: selectedPaymentMethodName,
+      deliveryFee: parsedDeliveryFee,
+      paymentMethod: paymentMethodName,
     };
 
     try {
-      const response = await fetch("/api/admin/orders/manual", {
+      const res = await fetch("/api/admin/orders/manual", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to create invoice.");
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to create the invoice.");
       }
 
-      const { newOrder } = await response.json();
-      toast.success(`Invoice for Order #${newOrder.id} created successfully!`);
-      router.push(`/dashboard/order/manage`);
+      // The API answers 201 with an `emailError` when the order committed but
+      // the invoice email did not go out. That is a partial success and is
+      // reported as one, rather than as a clean win.
+      if (data.emailError) {
+        toast.warn(
+          "Order created, but the invoice email could not be sent. Resend it from the order page."
+        );
+      } else {
+        toast.success("Order and invoice created.");
+      }
+
+      router.push("/dashboard/order/manage");
     } catch (error) {
       console.error("Error creating invoice:", error);
-      toast.error("Creation Error: " + error.message);
-    } finally {
+      toast.error(error.message);
       setIsSubmitting(false);
     }
   };
 
-  // --- Render ---
+  const referenceDataFailed = Boolean(productsError || paymentMethodsError);
+
   return (
-    <div className="container mx-auto p-4 sm:p-6 lg:p-8 max-w-7xl min-h-screen">
-      <ToastContainer position="top-center" autoClose={5000} />
-      <Card className="shadow-2xl border-2 border-gray-100 rounded-xl overflow-hidden">
-        {/* Header */}
-        <CardHeader className="bg-gray-800 text-white p-6 sm:p-8">
-          <CardTitle className="text-3xl font-extrabold tracking-tight flex items-center">
-            <Save className="mr-3 h-8 w-8 text-indigo-400" /> Manual Order &amp;
-            Invoice Creator
-          </CardTitle>
-          <CardDescription className="text-gray-400 mt-1">
-            Generate a new sales order and associated invoice for a customer.
-          </CardDescription>
-        </CardHeader>
-        {/* Content */}
-        <CardContent className="p-6 md:p-8 space-y-10">
-          <form onSubmit={handleSubmit} className="space-y-10">
-            {/* Customer & Shipping Details */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-              {/* Customer Card (omitted for brevity) */}
-              <Card className="bg-white border border-gray-200 shadow-md">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <Users className="mr-2 h-6 w-6 text-indigo-600" /> Customer
-                    Details
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6 space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="customerName">
-                      Customer Name <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="customerName"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="e.g., John Doe"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="customerEmail">
-                      Customer Email <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="customerEmail"
-                      type="email"
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="e.g., john.doe@example.com"
-                      required
-                    />
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Shipping Card (omitted for brevity) */}
-              <Card className="bg-white border border-gray-200 shadow-md">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <MapPin className="mr-2 h-6 w-6 text-indigo-600" /> Shipping
-                    Address
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2 col-span-full">
-                      <Label htmlFor="street">
-                        Street Address <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="street"
-                        value={shippingStreet}
-                        onChange={(e) => setShippingStreet(e.target.value)}
-                        placeholder="123 Main St"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="city">
-                        City <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="city"
-                        value={shippingCity}
-                        onChange={(e) => setShippingCity(e.target.value)}
-                        placeholder="Anytown"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="state">State / Province</Label>
-                      <Input
-                        id="state"
-                        value={shippingState}
-                        onChange={(e) => setShippingState(e.target.value)}
-                        placeholder="CA"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="zipCode">
-                        Zip / Postal Code{" "}
-                        <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="zipCode"
-                        value={shippingZipCode}
-                        onChange={(e) => setShippingZipCode(e.target.value)}
-                        placeholder="12345"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="country">
-                        Country <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="country"
-                        value={shippingCountry}
-                        onChange={(e) => setShippingCountry(e.target.value)}
-                        placeholder="Bangladesh"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="phoneNumber">
-                        Phone Number <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="phoneNumber"
-                        type="tel"
-                        value={shippingPhoneNumber}
-                        onChange={(e) => setShippingPhoneNumber(e.target.value)}
-                        placeholder="+8801XXXXXXXXX"
-                        required
-                      />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+    <div className="min-h-screen bg-background p-4 sm:p-6">
+      <div className="mx-auto max-w-6xl space-y-5">
+        {/* ── Header ── */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 shadow-md">
+              <ReceiptText className="h-5 w-5 text-white" />
+            </span>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-foreground">
+                Manual Order &amp; Invoice
+              </h1>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Create a sales order for a customer and email them the invoice.
+              </p>
             </div>
+          </div>
 
-            <Separator className="my-8" />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() =>
+              confirmLeave(() => router.push("/dashboard/order/manage"))
+            }
+            className="rounded-xl border-border"
+          >
+            Cancel
+          </Button>
+        </div>
 
-            {/* Line Items - NEW: Added z-20 for higher stacking context */}
-            <Card className="bg-white border border-gray-200 shadow-lg relative z-20">
-              <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
-                <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                  <ShoppingCart className="mr-2 h-6 w-6 text-indigo-600" /> Line
-                  Items
+        {/* Reference data is required to fill the form at all, so a failure is
+            reported here with a retry rather than left as a vanished toast. */}
+        {referenceDataFailed ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-400/25 dark:bg-red-400/10">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-500" />
+            <p className="flex-1 text-xs text-red-800 dark:text-red-200">
+              {productsError || paymentMethodsError} Without it this form cannot
+              be completed.
+            </p>
+            <button
+              type="button"
+              onClick={() => setReferenceToken((token) => token + 1)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        {catalogueTruncated ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-400/25 dark:bg-amber-400/10">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <p className="text-xs text-amber-800 dark:text-amber-200">
+              The catalogue is larger than this picker loads. Not every product
+              is listed below.
+            </p>
+          </div>
+        ) : null}
+
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* ── Customer & shipping ── */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <SectionCard icon={Users} title="Customer">
+              <div className="space-y-2">
+                <Label htmlFor="customerName">
+                  Name <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="customerName"
+                  value={customerName}
+                  onChange={(event) => setCustomerName(event.target.value)}
+                  placeholder="Full name"
+                  aria-invalid={Boolean(errors.customerName)}
+                />
+                <FieldError>{errors.customerName}</FieldError>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="customerEmail">
+                  Email <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="customerEmail"
+                  type="email"
+                  value={customerEmail}
+                  onChange={(event) => setCustomerEmail(event.target.value)}
+                  placeholder="customer@example.com"
+                  aria-invalid={Boolean(errors.customerEmail)}
+                />
+                <FieldError>{errors.customerEmail}</FieldError>
+                <p className="text-xs text-muted-foreground">
+                  The invoice is emailed here. An account is created if this
+                  address is new.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="shippingPhoneNumber">Phone</Label>
+                <Input
+                  id="shippingPhoneNumber"
+                  value={shippingPhoneNumber}
+                  onChange={(event) =>
+                    setShippingPhoneNumber(event.target.value)
+                  }
+                  placeholder="01XXXXXXXXX"
+                />
+              </div>
+            </SectionCard>
+
+            <SectionCard icon={MapPin} title="Shipping address">
+              <div className="space-y-2">
+                <Label htmlFor="shippingStreet">
+                  Street <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="shippingStreet"
+                  value={shippingStreet}
+                  onChange={(event) => setShippingStreet(event.target.value)}
+                  placeholder="House, road, area"
+                  aria-invalid={Boolean(errors.shippingStreet)}
+                />
+                <FieldError>{errors.shippingStreet}</FieldError>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="shippingCity">
+                    City <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="shippingCity"
+                    value={shippingCity}
+                    onChange={(event) => setShippingCity(event.target.value)}
+                    aria-invalid={Boolean(errors.shippingCity)}
+                  />
+                  <FieldError>{errors.shippingCity}</FieldError>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="shippingState">State / division</Label>
+                  <Input
+                    id="shippingState"
+                    value={shippingState}
+                    onChange={(event) => setShippingState(event.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="shippingZipCode">Post code</Label>
+                  <Input
+                    id="shippingZipCode"
+                    value={shippingZipCode}
+                    onChange={(event) => setShippingZipCode(event.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="shippingCountry">
+                    Country <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="shippingCountry"
+                    value={shippingCountry}
+                    onChange={(event) => setShippingCountry(event.target.value)}
+                    aria-invalid={Boolean(errors.shippingCountry)}
+                  />
+                  <FieldError>{errors.shippingCountry}</FieldError>
+                </div>
+              </div>
+            </SectionCard>
+          </div>
+
+          {/* ── Line items ── */}
+          <Card className="border-border bg-card shadow-sm">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-4">
+              <div>
+                <CardTitle className="flex items-center text-base font-bold text-foreground">
+                  <ShoppingCart className="mr-2 h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+                  Line items
                 </CardTitle>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddItem}
-                  className="font-semibold text-indigo-600 border-indigo-600 hover:bg-indigo-50 transition-colors"
-                >
-                  <PlusCircle className="mr-2 h-4 w-4" /> Add Item
-                </Button>
-              </CardHeader>
-              <CardContent className="space-y-6 pt-6">
-                {lineItems.map((item, index) => (
+                <CardDescription className="mt-1 text-xs">
+                  Prices default to the catalogue and can be overridden.
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddItem}
+                className="shrink-0 border-indigo-600 font-semibold text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-400/10"
+              >
+                <PlusCircle className="mr-2 h-4 w-4" />
+                Add item
+              </Button>
+            </CardHeader>
+
+            <CardContent className="space-y-3 pt-5">
+              {lineItems.length === 0 ? (
+                <p className="rounded-lg border-2 border-dashed border-border py-6 text-center text-sm text-muted-foreground">
+                  No items yet. Add at least one product.
+                </p>
+              ) : null}
+
+              {lineItems.map((item, index) => {
+                const product = productsById.get(item.productId);
+                const quantity = Number(item.quantity) || 0;
+                const price = Number(item.price) || 0;
+                const lineError = errors.lines?.[item.id];
+
+                return (
                   <div
                     key={item.id}
-                    // Retain relative positioning here for z-index to work
-                    className="relative flex flex-col md:flex-row items-end gap-4 p-4 rounded-lg border border-gray-300 bg-gray-50"
-                    style={{ overflow: "hidden" }}
+                    // No overflow:hidden and no z-index ladder here. The Combobox
+                    // dropdown is a Radix popover portalled to <body>, so it was
+                    // never actually constrained by this container — the clipping
+                    // those hacks fought could only ever have been caused by them.
+                    className="rounded-xl border border-border bg-muted/40 p-4"
                   >
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4 w-full">
-                      <div
-                        className="space-y-2 col-span-1 md:col-span-2 relative overflow-hidden"
-                        // Setting a very high Z-index on the Combobox container, descending for later items.
-                        style={{ zIndex: 50 - index }}
-                      >
-                        <Label>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                      <div className="space-y-2 md:col-span-6">
+                        <Label htmlFor={`product-${item.id}`}>
                           Product <span className="text-red-500">*</span>
                         </Label>
                         {isLoadingProducts ? (
-                          <div className="flex h-10 items-center justify-center rounded-md bg-white border border-gray-300">
-                            <Loader2 className="h-4 w-4 animate-spin text-gray-500" />
+                          <div className="flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                            <span className="text-xs text-muted-foreground">
+                              Loading catalogue…
+                            </span>
                           </div>
                         ) : (
                           <Combobox
-                            items={productComboboxItems}
+                            id={`product-${item.id}`}
+                            items={productItemsForLine(item.productId)}
                             value={item.productId}
                             onValueChange={(value) =>
                               handleItemChange(item.id, "productId", value)
                             }
-                            placeholder="Search or select product..."
+                            placeholder="Search or select a product…"
+                            emptyMessage="No matching product."
+                            aria-label={`Product for line ${index + 1}`}
+                            disabled={products.length === 0}
                           />
                         )}
                       </div>
 
-                      {/* Quantity Input */}
-                      <div className="space-y-2">
-                        <Label>
-                          Quantity <span className="text-red-500">*</span>
+                      <div className="space-y-2 md:col-span-2">
+                        <Label htmlFor={`quantity-${item.id}`}>
+                          Qty <span className="text-red-500">*</span>
                         </Label>
                         <Input
+                          id={`quantity-${item.id}`}
                           type="number"
+                          min="1"
+                          step="1"
                           value={item.quantity}
-                          onChange={(e) =>
+                          onChange={(event) =>
                             handleItemChange(
                               item.id,
                               "quantity",
-                              e.target.value
+                              event.target.value
                             )
                           }
-                          min="1"
-                          required
-                          placeholder="1"
                         />
+                        {product ? (
+                          <p className="text-[11px] text-muted-foreground">
+                            {Number(product.stockAmount) || 0} in stock
+                          </p>
+                        ) : null}
                       </div>
-                      {/* Price Input */}
-                      <div className="space-y-2">
-                        <Label>
-                          Unit Price ({formatCurrency(0).slice(0, 1)}){" "}
-                          <span className="text-red-500">*</span>
+
+                      <div className="space-y-2 md:col-span-2">
+                        <Label htmlFor={`price-${item.id}`}>
+                          Unit price <span className="text-red-500">*</span>
                         </Label>
                         <Input
+                          id={`price-${item.id}`}
                           type="number"
-                          value={item.price}
-                          onChange={(e) =>
-                            handleItemChange(item.id, "price", e.target.value)
-                          }
-                          min="0.01"
+                          min="0"
                           step="0.01"
-                          required
+                          value={item.price}
+                          onChange={(event) =>
+                            handleItemChange(
+                              item.id,
+                              "price",
+                              event.target.value
+                            )
+                          }
                           placeholder="0.00"
                         />
                       </div>
-                    </div>
-                    {/* Remove Button */}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleRemoveItem(item.id)}
-                      className="text-red-500 hover:text-red-700 p-2 shrink-0 h-10 w-10"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
-                {lineItems.length === 0 && (
-                  <p className="text-center text-gray-500 py-4 border-dashed border-2 rounded-lg">
-                    No items added. Please add at least one product.
-                  </p>
-                )}
-              </CardContent>
-            </Card>
 
-            <Separator className="my-8" />
-
-            {/* Payment and Summary (Omitted for brevity) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              <Card className="bg-white border border-gray-200 shadow-md">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <CreditCard className="mr-2 h-6 w-6 text-indigo-600" />
-                    Payment Method
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6">
-                  <div className="space-y-2">
-                    <Label htmlFor="paymentMethod">
-                      Payment Method Name{" "}
-                      <span className="text-red-500">*</span>
-                    </Label>
-                    {isLoadingPaymentMethods ? (
-                      <div className="flex h-10 items-center justify-center rounded-md bg-gray-100 border border-gray-300">
-                        <Loader2 className="h-4 w-4 animate-spin text-gray-500" />
+                      <div className="flex items-end justify-between gap-2 md:col-span-2">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Line total
+                          </p>
+                          {/* Shown per line — previously only the grand total
+                              was visible, so a mistyped price had to be caught
+                              by arithmetic in the operator's head. */}
+                          <p className="truncate text-sm font-bold tabular-nums text-foreground">
+                            {formatBdt(quantity * price)}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleRemoveItem(item.id)}
+                          aria-label={`Remove line ${index + 1}`}
+                          className="h-9 w-9 shrink-0 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-400/10"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
                       </div>
-                    ) : (
-                      <Combobox
-                        items={paymentMethodComboboxItems}
-                        value={selectedPaymentMethodName}
-                        onValueChange={setSelectedPaymentMethodMethodName}
-                        placeholder="Select payment method..."
-                      />
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
+                    </div>
 
-              <Card className="bg-white border border-gray-200 shadow-md flex flex-col justify-between">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <DollarSign className="mr-2 h-6 w-6 text-indigo-600" />{" "}
-                    Order Summary
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6 space-y-6">
-                  <div className="flex items-center justify-between text-lg text-gray-600">
-                    <div>Subtotal:</div>
-                    <div>{formatCurrency(calculateSubtotal())}</div>
+                    {lineError ? (
+                      <div className="mt-3">
+                        <FieldError>{lineError}</FieldError>
+                      </div>
+                    ) : null}
                   </div>
+                );
+              })}
 
-                  <div className="space-y-2">
-                    <Label htmlFor="deliveryFee">
-                      Delivery Fee ({formatCurrency(0).slice(0, 1)})
-                    </Label>
-                    <Input
-                      id="deliveryFee"
-                      type="number"
-                      value={deliveryFee}
-                      onChange={(e) => setDeliveryFee(e.target.value)}
-                      min="0"
-                      step="0.01"
-                      placeholder="0.00"
-                    />
+              <FieldError>{errors.lineItems}</FieldError>
+            </CardContent>
+          </Card>
+
+          <Separator />
+
+          {/* ── Payment & summary ── */}
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <SectionCard icon={CreditCard} title="Payment method">
+              <div className="space-y-2">
+                <Label htmlFor="paymentMethod">
+                  Method <span className="text-red-500">*</span>
+                </Label>
+                {isLoadingPaymentMethods ? (
+                  <div className="flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                    <span className="text-xs text-muted-foreground">
+                      Loading…
+                    </span>
                   </div>
+                ) : (
+                  <Combobox
+                    id="paymentMethod"
+                    items={paymentMethodItems}
+                    value={paymentMethodName}
+                    onValueChange={setPaymentMethodName}
+                    placeholder="Select a payment method…"
+                    emptyMessage="No payment methods configured."
+                    aria-label="Payment method"
+                    disabled={paymentMethods.length === 0}
+                  />
+                )}
+                <FieldError>{errors.paymentMethodName}</FieldError>
+              </div>
+            </SectionCard>
 
-                  <div className="flex items-center justify-between text-3xl font-extrabold text-gray-900 border-t pt-4">
-                    <div>Total:</div>
-                    <div>{formatCurrency(calculateTotal())}</div>
-                  </div>
+            <SectionCard icon={Truck} title="Summary">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">Subtotal</span>
+                <span className="font-medium tabular-nums text-foreground">
+                  {formatBdt(subtotal)}
+                </span>
+              </div>
 
-                  <Button
-                    type="submit"
-                    disabled={isSubmitting || lineItems.length === 0}
-                    className="w-full h-12 text-lg font-semibold bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-lg"
-                  >
-                    {isSubmitting ? (
-                      <>
-                        <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                        Generating Invoice...
-                      </>
-                    ) : (
-                      <>
-                        <Save className="mr-2 h-5 w-5" />
-                        Create Order &amp; Invoice
-                      </>
-                    )}
-                  </Button>
-                </CardContent>
-              </Card>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+              <div className="space-y-2">
+                {/* The label used to read "Delivery Fee (B)" — it took the first
+                    character of a formatted zero to get a currency symbol, and
+                    Intl renders BDT as "BDT 0.00". */}
+                <Label htmlFor="deliveryFee">Delivery fee</Label>
+                <Input
+                  id="deliveryFee"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={deliveryFee}
+                  onChange={(event) => setDeliveryFee(event.target.value)}
+                  placeholder="0.00"
+                  aria-invalid={Boolean(errors.deliveryFee)}
+                />
+                <FieldError>{errors.deliveryFee}</FieldError>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-border pt-4">
+                <span className="text-base font-bold text-foreground">
+                  Total
+                </span>
+                <span className="text-2xl font-extrabold tabular-nums text-foreground">
+                  {formatBdt(total)}
+                </span>
+              </div>
+
+              <Button
+                type="submit"
+                disabled={
+                  isSubmitting ||
+                  lineItems.length === 0 ||
+                  isLoadingProducts ||
+                  referenceDataFailed
+                }
+                className="h-11 w-full bg-indigo-600 text-base font-semibold text-white shadow-md hover:bg-indigo-700"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                    Creating order…
+                  </>
+                ) : (
+                  <>
+                    <Save className="mr-2 h-5 w-5" />
+                    Create order &amp; invoice
+                  </>
+                )}
+              </Button>
+
+              <p className="text-center text-xs text-muted-foreground">
+                This reduces stock and emails the invoice to the customer.
+              </p>
+            </SectionCard>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

@@ -205,8 +205,8 @@ export default function AdminDeliveryFeesPage() {
 
   if (loading) {
     return (
-      <div className="container mx-auto p-6 flex justify-center items-center min-h-screen bg-gray-100">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
+      <div className="container mx-auto p-6 flex justify-center items-center min-h-screen bg-muted">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     );
   }
@@ -214,20 +214,20 @@ export default function AdminDeliveryFeesPage() {
   const formButtonLabel = formState.id ? "Update Fee" : "Add Fee";
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl bg-gray-100 min-h-screen">
+    <div className="container mx-auto p-6 max-w-7xl bg-muted min-h-screen">
       <Card className="shadow-lg border-none rounded-xl overflow-hidden mb-8">
-        <CardHeader className="bg-gray-800 p-6">
-          <CardTitle className="text-2xl font-bold text-white tracking-tight">
+        <CardHeader className="bg-primary text-primary-foreground p-6">
+          <CardTitle className="text-2xl font-bold text-primary-foreground tracking-tight">
             {formState.id ? "Edit Delivery Fee" : "Add Delivery Fee"}
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-6 bg-white">
+        <CardContent className="p-6 bg-card">
           <form
             onSubmit={handleSubmit}
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
           >
             <div className="space-y-2">
-              <Label htmlFor="country" className="font-medium text-gray-700">
+              <Label htmlFor="country" className="font-medium text-foreground">
                 Country <span className="text-red-500">*</span>
               </Label>
               <Input
@@ -246,7 +246,7 @@ export default function AdminDeliveryFeesPage() {
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="city" className="font-medium text-gray-700">
+              <Label htmlFor="city" className="font-medium text-foreground">
                 City (Optional)
               </Label>
               <Input
@@ -257,7 +257,7 @@ export default function AdminDeliveryFeesPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="amount" className="font-medium text-gray-700">
+              <Label htmlFor="amount" className="font-medium text-foreground">
                 Amount (৳) <span className="text-red-500">*</span>
               </Label>
               <Input
@@ -294,7 +294,7 @@ export default function AdminDeliveryFeesPage() {
                   variant="outline"
                   onClick={resetForm}
                   disabled={isSubmitting}
-                  className="border-gray-300 text-gray-700 hover:bg-gray-100"
+                  className="border-border text-foreground hover:bg-muted"
                 >
                   Cancel
                 </Button>
@@ -304,19 +304,19 @@ export default function AdminDeliveryFeesPage() {
         </CardContent>
       </Card>
 
-      <hr className="my-8 border-gray-300" />
+      <hr className="my-8 border-border" />
 
       <Card className="shadow-lg border-none rounded-xl overflow-hidden">
-        <CardHeader className="bg-gray-800 p-6">
-          <CardTitle className="text-2xl font-bold text-white tracking-tight">
+        <CardHeader className="bg-primary text-primary-foreground p-6">
+          <CardTitle className="text-2xl font-bold text-primary-foreground tracking-tight">
             Manage Delivery Fees
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-6 bg-white">
+        <CardContent className="p-6 bg-card">
           <div className="mb-6">
             <Label
               htmlFor="countryFilter"
-              className="font-medium text-gray-700"
+              className="font-medium text-foreground"
             >
               Filter by Country
             </Label>
@@ -331,15 +331,15 @@ export default function AdminDeliveryFeesPage() {
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
-                <TableRow className="bg-gray-100">
-                  <TableHead className="text-gray-700">ID</TableHead>
-                  <TableHead className="text-gray-700">Country</TableHead>
-                  <TableHead className="text-gray-700">City</TableHead>
-                  <TableHead className="text-gray-700 text-right">
+                <TableRow className="bg-muted">
+                  <TableHead className="text-foreground">ID</TableHead>
+                  <TableHead className="text-foreground">Country</TableHead>
+                  <TableHead className="text-foreground">City</TableHead>
+                  <TableHead className="text-foreground text-right">
                     Amount (৳)
                   </TableHead>
-                  <TableHead className="text-gray-700">Created At</TableHead>
-                  <TableHead className="text-gray-700 text-right">
+                  <TableHead className="text-foreground">Created At</TableHead>
+                  <TableHead className="text-foreground text-right">
                     Actions
                   </TableHead>
                 </TableRow>
@@ -349,7 +349,7 @@ export default function AdminDeliveryFeesPage() {
                   deliveryFees.map((fee) => (
                     <TableRow
                       key={fee.id}
-                      className="hover:bg-gray-50 transition-colors"
+                      className="hover:bg-muted transition-colors"
                     >
                       <TableCell className="font-mono">
                         {fee.id.slice(0, 8)}...
@@ -385,7 +385,7 @@ export default function AdminDeliveryFeesPage() {
                   <TableRow>
                     <TableCell
                       colSpan={6}
-                      className="text-center text-gray-500 py-6"
+                      className="text-center text-muted-foreground py-6"
                     >
                       No delivery fees found.
                     </TableCell>

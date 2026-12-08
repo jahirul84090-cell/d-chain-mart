@@ -5,7 +5,8 @@
 
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { useDebounce } from "@/lib/useDebounce";
 import Image from "next/image";
 import { useSession } from "next-auth/react";
 import { format, formatDistanceToNow, isPast } from "date-fns";
@@ -251,11 +252,13 @@ export default function AdminLoansPage() {
   const [pagination, setPagination]   = useState({ total: 0, page: 1, limit: 20, totalPages: 1 });
   const [stats, setStats]             = useState({});
   const [loading, setLoading]         = useState(true);
+  const [listErr, setListErr]         = useState("");
   const [refreshing, setRefreshing]   = useState(false);
   const [search, setSearch]           = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [page, setPage]               = useState(1);
-  const searchTimer                   = useRef(null);
+  // Only the debounced value reaches the request; `search` drives the input.
+  const debouncedSearch               = useDebounce(search, 400);
 
   const [loan, setLoan]               = useState(null);
   const [drawerOpen, setDrawerOpen]   = useState(false);
@@ -320,28 +323,36 @@ export default function AdminLoansPage() {
     try {
       const p = new URLSearchParams({
         page: String(page), limit: "20", status: statusFilter,
-        ...(search && { search }),
+        ...(debouncedSearch && { search: debouncedSearch }),
       });
       const res  = await fetch(`/api/admin/loans?${p}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+
+      setListErr("");
       setLoans(data.loans || []);
       setPagination(data.pagination || {});
       setStats(data.stats || {});
     } catch (e) {
       console.error("[AdminLoans] fetchList:", e);
+      setListErr(e.message || "Could not load loan applications.");
+      setLoans([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [page, statusFilter, search]);
+  }, [page, statusFilter, debouncedSearch]);
 
   useEffect(() => { fetchList(); }, [fetchList]);
 
-  const handleSearch = (v) => {
-    setSearch(v);
-    clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => setPage(1), 400);
-  };
+  // A narrowed search must start from the first page, or the request asks for a
+  // page the smaller result set no longer has.
+  useEffect(() => { setPage(1); }, [debouncedSearch]);
+
+  const handleSearch = (v) => setSearch(v);
 
   const openDetail = async (l) => {
     setDrawerOpen(true);
@@ -351,10 +362,16 @@ export default function AdminLoansPage() {
     setErr("");
     try {
       const res  = await fetch(`/api/admin/loans/${l.id}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+
       setLoan(data.loan || null);
     } catch (e) {
       console.error("[AdminLoans] openDetail:", e);
+      setErr(e.message || "Could not load this loan.");
     } finally {
       setDetailLoading(false);
     }
@@ -364,10 +381,16 @@ export default function AdminLoansPage() {
     if (!loan) return;
     try {
       const res  = await fetch(`/api/admin/loans/${loan.id}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+
       setLoan(data.loan || null);
     } catch (e) {
       console.error("[AdminLoans] refreshDetail:", e);
+      setErr(e.message || "Could not refresh this loan.");
     }
   };
 
@@ -593,6 +616,27 @@ export default function AdminLoansPage() {
             {loading ? (
               <div className="flex items-center justify-center h-64">
                 <Loader2 className="w-7 h-7 animate-spin text-muted-foreground" />
+              </div>
+            ) : listErr ? (
+              /* A failed request used to fall through to "No applications
+                 found", so a permissions or server error was indistinguishable
+                 from an empty pipeline. */
+              <div className="flex flex-col items-center justify-center h-64 gap-3 px-6 text-center">
+                <AlertTriangle className="w-10 h-10 text-red-500/60" />
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    Could not load loan applications
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">{listErr}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchList()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Try again
+                </button>
               </div>
             ) : loans.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-64 gap-2 text-muted-foreground">

@@ -47,7 +47,12 @@ export default function ProductCard({ product }) {
     // Pass the correct parameters as expected by the addToCart action in the store
     const selectedSize = product.availableSizes?.[0] || null;
     const selectedColor = product.availableColors?.[0] || null;
-    addToCart(product.id, 1, selectedSize, selectedColor); // Always add 1 item
+    addToCart(product.id, 1, selectedSize, selectedColor, {
+      name: product.name,
+      price: product.price,
+      image: product.mainImage,
+      slug: product.slug,
+    }); // Always add 1 item
     toast.success(`${product.name} added to cart!`); // You can also handle toast in the component
   };
 
@@ -71,7 +76,7 @@ export default function ProductCard({ product }) {
   const handleWishlistToggle = useCallback(async () => {
     if (!user) {
       toast.error("Please log in to manage your wishlist.");
-      router.push("/login");
+      router.push("/auth/login");
       return;
     }
     setLoadingWishlist(true);

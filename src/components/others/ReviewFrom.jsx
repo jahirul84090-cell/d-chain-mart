@@ -334,7 +334,7 @@ const ReviewForm = ({ productId, userId }) => {
                 {!image.uploading && (
                   <button
                     type="button"
-                    className="absolute -top-2 -right-2 w-6 h-6 bg-black bg-opacity-60 text-white rounded-full flex items-center justify-center hover:bg-black focus:outline-none focus:ring-2 focus:ring-primary transition-all duration-200"
+                    className="absolute -top-2 -right-2 w-6 h-6 bg-black/60 text-white rounded-full flex items-center justify-center hover:bg-black focus:outline-none focus:ring-2 focus:ring-primary transition-all duration-200"
                     onClick={() => removeImage(index)}
                     aria-label={`Remove image ${index + 1}`}
                   >

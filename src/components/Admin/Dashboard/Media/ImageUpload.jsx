@@ -97,17 +97,17 @@ export default function ImageUpload() {
 
   return (
     <>
-      <div className="flex justify-center items-center min-h-screen bg-gray-50 text-gray-900 p-4 font-sans">
-        <div className="w-full max-w-2xl bg-white rounded-3xl shadow-xl p-8 transform transition-all duration-300 hover:scale-[1.01]">
-          <h1 className="text-3xl font-extrabold text-center mb-6 text-gray-800">
+      <div className="flex justify-center items-center min-h-screen bg-muted text-foreground p-4 font-sans">
+        <div className="w-full max-w-2xl bg-card rounded-3xl shadow-xl p-8 transform transition-all duration-300 hover:scale-[1.01]">
+          <h1 className="text-3xl font-extrabold text-center mb-6 text-foreground">
             Image Uploader
           </h1>
-          <p className="text-center text-sm text-gray-500 mb-8">
+          <p className="text-center text-sm text-muted-foreground mb-8">
             Upload images with clear previews and feedback. Click to select
             files.
           </p>
 
-          <div className="relative border-2 border-dashed border-gray-300 rounded-2xl p-12 text-center transition-colors duration-300 hover:border-blue-500 cursor-pointer group">
+          <div className="relative border-2 border-dashed border-border rounded-2xl p-12 text-center transition-colors duration-300 hover:border-blue-500 cursor-pointer group">
             <input
               id="file-input"
               type="file"
@@ -118,7 +118,7 @@ export default function ImageUpload() {
             />
             <div className="flex flex-col items-center justify-center">
               <svg
-                className="w-16 h-16 text-gray-400 mb-4 transition-colors duration-300 group-hover:text-blue-500"
+                className="w-16 h-16 text-muted-foreground mb-4 transition-colors duration-300 group-hover:text-blue-500"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -131,13 +131,13 @@ export default function ImageUpload() {
                   d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"
                 ></path>
               </svg>
-              <p className="text-lg font-semibold text-gray-600">
+              <p className="text-lg font-semibold text-muted-foreground">
                 Click here to{" "}
                 <span className="text-blue-500 group-hover:underline">
                   browse
                 </span>
               </p>
-              <p className="text-sm text-gray-500 mt-2">
+              <p className="text-sm text-muted-foreground mt-2">
                 (PNG, JPG, JPEG up to 10MB each)
               </p>
             </div>
@@ -157,7 +157,7 @@ export default function ImageUpload() {
 
           {previews.length > 0 && (
             <div className="mt-8 animate-slide-in-up">
-              <h2 className="text-xl font-semibold mb-4 text-gray-700">
+              <h2 className="text-xl font-semibold mb-4 text-foreground">
                 Selected Images ({selectedFiles.length})
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
@@ -182,14 +182,14 @@ export default function ImageUpload() {
                   disabled={isLoading}
                   className={`w-full max-w-sm px-8 py-4 rounded-full font-bold text-lg transition-all duration-300 transform shadow-lg ${
                     isLoading
-                      ? "bg-gray-300 text-gray-700 cursor-not-allowed"
+                      ? "bg-muted text-muted-foreground cursor-not-allowed"
                       : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:scale-105 active:scale-95 text-white"
                   }`}
                 >
                   {isLoading ? (
                     <div className="flex items-center justify-center space-x-2">
                       <svg
-                        className="animate-spin h-5 w-5 text-gray-700"
+                        className="animate-spin h-5 w-5 text-foreground"
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"

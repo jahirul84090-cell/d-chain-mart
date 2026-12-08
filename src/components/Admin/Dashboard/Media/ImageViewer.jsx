@@ -122,10 +122,10 @@ export default function ImageViewer({
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-[1000] p-4">
-      <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-4xl max-h-[80vh] overflow-y-auto">
+    <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-[1000] p-4">
+      <div className="bg-card rounded-lg shadow-xl p-6 w-full max-w-4xl max-h-[80vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-4">
-          <h2 className="text-xl font-semibold text-gray-800">
+          <h2 className="text-xl font-semibold text-foreground">
             Select{" "}
             {maxSelection === 1
               ? "Image"
@@ -137,19 +137,19 @@ export default function ImageViewer({
             onClick={handleClose}
             aria-label="Close"
           >
-            <X className="h-5 w-5 text-gray-500" />
+            <X className="h-5 w-5 text-muted-foreground" />
           </Button>
         </div>
 
         <div className="mb-4">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               type="text"
               value={searchQuery}
               onChange={handleSearchChange}
               placeholder="Search images by title or alt text"
-              className="pl-10 border-gray-300"
+              className="pl-10 border-border"
             />
           </div>
         </div>
@@ -167,7 +167,7 @@ export default function ImageViewer({
             ))}
           </div>
         ) : images.length === 0 ? (
-          <p className="text-center text-gray-500 py-6">
+          <p className="text-center text-muted-foreground py-6">
             {searchQuery
               ? "No images match your search."
               : "No images available."}
@@ -193,7 +193,7 @@ export default function ImageViewer({
                   loading="lazy"
                 />
                 {selectedImages.some((img) => img.id === image.id) && (
-                  <div className="absolute inset-0 bg-blue-500 bg-opacity-30 flex items-center justify-center">
+                  <div className="absolute inset-0 bg-blue-500 flex items-center justify-center">
                     <svg
                       className="w-6 h-6 text-white"
                       fill="none"
@@ -222,18 +222,18 @@ export default function ImageViewer({
                 variant="outline"
                 onClick={handlePreviousPage}
                 disabled={page === 1 || isLoading}
-                className="text-gray-600"
+                className="text-muted-foreground"
               >
                 Previous
               </Button>
-              <span className="text-sm text-gray-600">
+              <span className="text-sm text-muted-foreground">
                 Page {page} of {totalPages}
               </span>
               <Button
                 variant="outline"
                 onClick={handleNextPage}
                 disabled={page === totalPages || isLoading}
-                className="text-gray-600"
+                className="text-muted-foreground"
               >
                 Next
               </Button>
@@ -242,7 +242,7 @@ export default function ImageViewer({
               <Button
                 variant="outline"
                 onClick={handleClose}
-                className="text-gray-600"
+                className="text-muted-foreground"
                 aria-label="Cancel"
               >
                 Cancel

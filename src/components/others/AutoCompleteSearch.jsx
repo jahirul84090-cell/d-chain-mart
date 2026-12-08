@@ -145,7 +145,7 @@ export function HeaderSearchComponent({
         className={[
           "flex w-full items-center h-11 rounded-xl border bg-white transition-all duration-200 overflow-hidden",
           isFocused
-            ? "border-primary shadow-[0_0_0_3px_hsl(var(--primary)/0.12)]"
+            ? "border-primary shadow-[0_0_0_3px_color-mix(in_oklab,var(--primary)_12%,transparent)]"
             : "border-gray-200 shadow-sm hover:border-primary/40 hover:shadow-md",
         ].join(" ")}
       >

@@ -299,9 +299,20 @@ export default function InventoryPage() {
   const handleDelete = async (id) => {
     if (!confirm("Deactivate this product?")) return;
     setDeleting(id);
+    setError("");
     try {
-      await fetch(`/api/admin/inventory/products/${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/admin/inventory/products/${id}`, {
+        method: "DELETE",
+      });
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || "Could not deactivate this product.");
+      }
+
       load();
+    } catch (e) {
+      setError(e.message);
     } finally {
       setDeleting(null);
     }

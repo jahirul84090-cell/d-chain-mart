@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { TrendingUp, Loader2 } from "lucide-react";
+import { TrendingUp, Loader2, AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   LineChart,
@@ -13,7 +13,6 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { format, parseISO } from "date-fns";
-import { Button } from "@/components/ui/button"; // Button is not used anymore
 import {
   Select,
   SelectContent,
@@ -39,12 +38,14 @@ const processOrdersForChart = (orders) => {
 
 export default function OrdersChart() {
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [period, setPeriod] = useState("week");
   const [chartData, setChartData] = useState([]);
 
   useEffect(() => {
     const fetchChartData = async () => {
       setLoading(true);
+      setError(null);
       try {
         const response = await fetch(
           `/api/admin/dashboard/orders/charts?period=${period}`
@@ -55,8 +56,9 @@ export default function OrdersChart() {
         const data = await response.json();
         const processedData = processOrdersForChart(data.orders);
         setChartData(processedData);
-      } catch (error) {
-        console.error("Failed to fetch chart data:", error);
+      } catch (err) {
+        console.error("Failed to fetch chart data:", err);
+        setError(err.message || "Could not load chart data.");
       } finally {
         setLoading(false);
       }
@@ -68,7 +70,7 @@ export default function OrdersChart() {
   if (loading) {
     return (
       <div className="flex justify-center items-center min-h-[400px]">
-        <Loader2 className="h-10 w-10 animate-spin text-cyan-500" />
+        <Loader2 className="h-10 w-10 animate-spin text-primary" />
       </div>
     );
   }
@@ -91,12 +93,26 @@ export default function OrdersChart() {
         </Select>
       </CardHeader>
       <CardContent className="h-[400px]">
+        {error ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+            <AlertTriangle className="h-8 w-8 text-destructive" />
+            <p className="text-sm font-medium">Could not load chart data</p>
+            <p className="text-sm text-muted-foreground">{error}</p>
+          </div>
+        ) : chartData.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+            <TrendingUp className="h-8 w-8 text-muted-foreground/40" />
+            <p className="text-sm text-muted-foreground">
+              No orders in this period yet.
+            </p>
+          </div>
+        ) : (
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
             <CartesianGrid
               strokeDasharray="3 3"
               vertical={false}
-              stroke="#ccc"
+              stroke="var(--border)"
             />
             <XAxis
               dataKey="date"
@@ -115,13 +131,14 @@ export default function OrdersChart() {
             <Line
               type="monotone"
               dataKey="orders"
-              stroke="#06B6D4"
+              stroke="var(--primary)"
               strokeWidth={2}
               dot={{ r: 4 }}
               activeDot={{ r: 6 }}
             />
           </LineChart>
         </ResponsiveContainer>
+        )}
       </CardContent>
     </Card>
   );

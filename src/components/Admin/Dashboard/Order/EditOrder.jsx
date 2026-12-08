@@ -73,7 +73,7 @@ export default function EditOrder() {
       });
       if (response.ok) {
         toast.success("Order updated successfully");
-        router.push("/admin/orders");
+        router.push("/dashboard/order/manage");
       } else {
         const { error } = await response.json();
         throw new Error(error || "Failed to update order");
@@ -90,66 +90,66 @@ export default function EditOrder() {
     return (
       <div className="container mx-auto p-6 max-w-3xl">
         <div className="flex justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-teal-500" />
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="container mx-auto p-6 max-w-3xl bg-gray-100 min-h-screen">
+    <div className="container mx-auto p-6 max-w-3xl bg-muted min-h-screen">
       <Card className="shadow-2xl border-none rounded-2xl overflow-hidden">
-        <CardHeader className="bg-gradient-to-r from-gray-800 to-gray-600 p-6">
-          <CardTitle className="text-2xl font-bold text-white tracking-tight">
+        <CardHeader className="bg-primary text-primary-foreground p-6">
+          <CardTitle className="text-2xl font-bold text-primary-foreground tracking-tight">
             Edit Order #{order.id.slice(0, 8)}
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-6 bg-white">
+        <CardContent className="p-6 bg-card">
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
             <div className="space-y-4 bg-white/5 rounded-lg p-4 backdrop-blur-sm">
               <div>
-                <Label className="text-gray-900 font-medium">User Email</Label>
+                <Label className="text-foreground font-medium">User Email</Label>
                 <Input
                   value={order.user.email}
                   disabled
-                  className="mt-1 bg-gray-100"
+                  className="mt-1 bg-muted"
                 />
               </div>
               <div>
-                <Label className="text-gray-900 font-medium">Order Total</Label>
+                <Label className="text-foreground font-medium">Order Total</Label>
                 <Input
                   value={`$${order.orderTotal.toFixed(2)}`}
                   disabled
-                  className="mt-1 bg-gray-100"
+                  className="mt-1 bg-muted"
                 />
               </div>
               <div>
-                <Label className="text-gray-900 font-medium">
+                <Label className="text-foreground font-medium">
                   Shipping Address
                 </Label>
                 <Input
                   value={`${order.shippingAddress.street}, ${order.shippingAddress.city}, ${order.shippingAddress.state} ${order.shippingAddress.zip}`}
                   disabled
-                  className="mt-1 bg-gray-100"
+                  className="mt-1 bg-muted"
                 />
               </div>
               <div>
-                <Label className="text-gray-900 font-medium">
+                <Label className="text-foreground font-medium">
                   Payment Method
                 </Label>
                 <Input
                   value={order.paymentMethod?.name || "N/A"}
                   disabled
-                  className="mt-1 bg-gray-100"
+                  className="mt-1 bg-muted"
                 />
               </div>
               <div>
-                <Label className="text-gray-900 font-medium">Status</Label>
+                <Label className="text-foreground font-medium">Status</Label>
                 <Select
                   value={watch("status")}
                   onValueChange={(value) => setValue("status", value)}
                 >
-                  <SelectTrigger className="mt-1 border-gray-300 bg-white text-gray-900 rounded-lg shadow-sm">
+                  <SelectTrigger className="mt-1 border-border bg-card text-foreground rounded-lg shadow-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -167,7 +167,7 @@ export default function EditOrder() {
                 )}
               </div>
               <div className="flex items-center space-x-2">
-                <Label htmlFor="isPaid" className="text-gray-900 font-medium">
+                <Label htmlFor="isPaid" className="text-foreground font-medium">
                   Paid
                 </Label>
                 <Switch
@@ -178,12 +178,12 @@ export default function EditOrder() {
                 />
               </div>
               <div>
-                <Label className="text-gray-900 font-medium">Order Items</Label>
+                <Label className="text-foreground font-medium">Order Items</Label>
                 <div className="mt-1 space-y-2">
                   {order.items.map((item) => (
                     <div
                       key={item.id}
-                      className="border p-2 rounded-lg bg-gray-50"
+                      className="border p-2 rounded-lg bg-muted"
                     >
                       <p>
                         <strong>Product:</strong> {item.productSnapshot.name}
@@ -200,11 +200,11 @@ export default function EditOrder() {
                 </div>
               </div>
               <div>
-                <Label className="text-gray-900 font-medium">Created At</Label>
+                <Label className="text-foreground font-medium">Created At</Label>
                 <Input
                   value={new Date(order.createdAt).toLocaleString()}
                   disabled
-                  className="mt-1 bg-gray-100"
+                  className="mt-1 bg-muted"
                 />
               </div>
             </div>
@@ -212,8 +212,8 @@ export default function EditOrder() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => router.push("/admin/orders")}
-                className="border-gray-300 bg-white text-gray-900 hover:bg-gray-100 rounded-lg font-medium shadow-sm"
+                onClick={() => router.push("/dashboard/order/manage")}
+                className="border-border bg-card text-foreground hover:bg-muted rounded-lg font-medium shadow-sm"
               >
                 Cancel
               </Button>

@@ -10,9 +10,6 @@ export const metadata = {
 };
 
 export default function DashboardLayout({ children }) {
-  return (
-    <Dashboard>
-      <main>{children}</main>
-    </Dashboard>
-  );
+  // Dashboard renders the <main> landmark itself.
+  return <Dashboard>{children}</Dashboard>;
 }

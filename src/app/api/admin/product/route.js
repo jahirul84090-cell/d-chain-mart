@@ -1,7 +1,61 @@
 // app/api/admin/products/route.js
 import { requireAuthenticatedUser } from "@/lib/authCheck";
 import { prisma } from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/user";
+import { isAdminUser } from "@/lib/loan-utils";
+import { productProjection } from "@/lib/productSelect";
 import { NextResponse } from "next/server";
+
+/**
+ * Validates a money field.
+ *
+ * `!price` was used before, which rejects a legitimate price of 0 — a free
+ * item or a giveaway could not be saved — while accepting the string "abc",
+ * since parseFloat("abc") only became NaN further down at write time.
+ */
+function parseMoney(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? amount : null;
+}
+
+function parseCount(value) {
+  if (value === undefined || value === null || value === "") return 0;
+  const count = Number(value);
+  return Number.isInteger(count) && count >= 0 ? count : null;
+}
+
+/**
+ * Turns a write failure into a message the operator can act on.
+ *
+ * `slug` is unique in the schema. Both handlers checked for a clash with a
+ * separate findFirst first, which is a race — two saves in the same instant
+ * both see a free slug — and when the constraint then fired, the raw Prisma
+ * text was returned to the browser instead of the friendly message the check
+ * was there to produce.
+ */
+function describeWriteError(error) {
+  if (error?.code === "P2002") {
+    const target = String(error?.meta?.target ?? "");
+    if (target.includes("slug")) {
+      return {
+        status: 400,
+        error: "That slug is already in use. Please choose a different one.",
+      };
+    }
+    return { status: 400, error: "That value must be unique." };
+  }
+
+  if (error?.code === "P2025") {
+    return { status: 404, error: "Product not found." };
+  }
+
+  if (error?.code === "P2003") {
+    return { status: 400, error: "The selected category no longer exists." };
+  }
+
+  return { status: 500, error: "The product could not be saved." };
+}
 
 export async function POST(request) {
   try {
@@ -15,6 +69,7 @@ export async function POST(request) {
       description,
       shortdescription, // New field
       price,
+      buyingPrice,
       oldPrice, // New field
       discount, // New field
       stockAmount,
@@ -30,25 +85,35 @@ export async function POST(request) {
       images,
     } = data;
 
-    if (
-      !name ||
-      !slug ||
-      !price ||
-      !shortdescription || // New validation
-      !categoryId ||
-      !mainImage
-    ) {
+    if (!name || !slug || !shortdescription || !categoryId || !mainImage) {
       return NextResponse.json(
         { error: "Missing required fields" },
         { status: 400 }
       );
     }
 
-    const findSlug = await prisma.product.findFirst({ where: { slug: slug } });
-
-    if (findSlug) {
+    const sellingPrice = parseMoney(price);
+    if (sellingPrice === null) {
       return NextResponse.json(
-        { error: "Try Diferrent Slug Name" },
+        { error: "Price must be a number of 0 or more." },
+        { status: 400 }
+      );
+    }
+
+    // Optional, but must be a valid amount when supplied. Defaults to 0, which
+    // is what the column did before any UI captured it.
+    const costPrice = buyingPrice === undefined ? 0 : parseMoney(buyingPrice);
+    if (costPrice === null) {
+      return NextResponse.json(
+        { error: "Buying price must be a number of 0 or more." },
+        { status: 400 }
+      );
+    }
+
+    const stock = parseCount(stockAmount);
+    if (stock === null) {
+      return NextResponse.json(
+        { error: "Stock amount must be a whole number of 0 or more." },
         { status: 400 }
       );
     }
@@ -59,10 +124,15 @@ export async function POST(request) {
         slug,
         description,
         shortdescription, // New field
-        price: parseFloat(price),
-        oldPrice: oldPrice ? parseFloat(oldPrice) : null, // New field, handle optional
+        price: sellingPrice,
+        // The purchase cost. Nothing wrote this column before, so it sat at its
+        // 0 default on every product — which meant the cost, revenue and profit
+        // figures snapshotted onto each OrderItem at checkout were all zero and
+        // every margin report read as pure profit.
+        buyingPrice: costPrice,
+        oldPrice: parseMoney(oldPrice),
         discount: discount ? parseInt(discount) : 0, // New field, handle optional
-        stockAmount: parseInt(stockAmount) || 0,
+        stockAmount: stock,
         availableSizes,
         availableColors,
         isFeatured: !!isFeatured,
@@ -82,10 +152,8 @@ export async function POST(request) {
     return NextResponse.json(product, { status: 201 });
   } catch (error) {
     console.error("Error creating product:", error);
-    return NextResponse.json(
-      { error: "Failed to create product: " + error.message },
-      { status: 500 }
-    );
+    const { status, error: message } = describeWriteError(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }
 
@@ -103,6 +171,7 @@ export async function PATCH(request) {
       description,
       shortdescription, // New field
       price,
+      buyingPrice,
       oldPrice, // New field
       discount, // New field
       stockAmount,
@@ -117,17 +186,33 @@ export async function PATCH(request) {
       images,
     } = data;
 
-    if (
-      !id ||
-      !name ||
-      !slug ||
-      !price ||
-      !shortdescription || // New validation
-      !categoryId ||
-      !mainImage
-    ) {
+    if (!id || !name || !slug || !shortdescription || !categoryId || !mainImage) {
       return NextResponse.json(
         { error: "Missing required fields" },
+        { status: 400 }
+      );
+    }
+
+    const sellingPrice = parseMoney(price);
+    if (sellingPrice === null) {
+      return NextResponse.json(
+        { error: "Price must be a number of 0 or more." },
+        { status: 400 }
+      );
+    }
+
+    const costPrice = buyingPrice === undefined ? 0 : parseMoney(buyingPrice);
+    if (costPrice === null) {
+      return NextResponse.json(
+        { error: "Buying price must be a number of 0 or more." },
+        { status: 400 }
+      );
+    }
+
+    const stock = parseCount(stockAmount);
+    if (stock === null) {
+      return NextResponse.json(
+        { error: "Stock amount must be a whole number of 0 or more." },
         { status: 400 }
       );
     }
@@ -139,10 +224,11 @@ export async function PATCH(request) {
         slug,
         description,
         shortdescription, // New field
-        price: parseFloat(price),
-        oldPrice: oldPrice ? parseFloat(oldPrice) : null, // New field, handle optional
+        price: sellingPrice,
+        buyingPrice: costPrice,
+        oldPrice: parseMoney(oldPrice),
         discount: discount ? parseInt(discount) : 0, // New field, handle optional
-        stockAmount: parseInt(stockAmount) || 0,
+        stockAmount: stock,
         availableSizes,
         availableColors,
         isFeatured: !!isFeatured,
@@ -163,10 +249,8 @@ export async function PATCH(request) {
     return NextResponse.json(product, { status: 200 });
   } catch (error) {
     console.error("Error updating product:", error);
-    return NextResponse.json(
-      { error: "Failed to update product: " + error.message },
-      { status: 500 }
-    );
+    const { status, error: message } = describeWriteError(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }
 
@@ -337,14 +421,23 @@ export async function GET(request) {
       ],
     };
 
+    // This GET is whitelisted as public in src/middleware.js, so the caller may
+    // be anonymous. Staff get the full row because the dashboard product table
+    // and the editor read buyingPrice and views; everyone else gets the
+    // storefront projection, which omits them.
+    const isAdmin = isAdminUser(await getCurrentUser());
+
     const [products, total] = await Promise.all([
       prisma.product.findMany({
         where,
-        include: {
-          category: { select: { name: true } },
-          images: { select: { url: true } },
-          reviews: { select: { rating: true } },
-        },
+        ...productProjection({
+          isAdmin,
+          relations: {
+            category: { select: { name: true } },
+            images: { select: { url: true } },
+            reviews: { select: { rating: true } },
+          },
+        }),
         orderBy,
         skip: (page - 1) * limit,
         take: limit,

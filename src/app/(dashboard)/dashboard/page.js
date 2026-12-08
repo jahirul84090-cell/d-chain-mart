@@ -5,7 +5,7 @@ import React from "react";
 const page = () => {
   return (
     <>
-      <div className="p-6 space-y-8">
+      <div className="space-y-8 p-4 md:p-6">
         <Summary />
         <OrdersChart />
       </div>

@@ -47,7 +47,12 @@ const ProductCard = ({
   const [addCart, setAddCart] = useState(false);
   const manageAddCart = async () => {
     setAddCart(true);
-    await addToCart(product.id, 1, selectedSize, selectedColor);
+    await addToCart(product.id, 1, selectedSize, selectedColor, {
+      name: product.name,
+      price: product.price,
+      image: product.mainImage,
+      slug: product.slug,
+    });
     setAddCart(false);
   };
 

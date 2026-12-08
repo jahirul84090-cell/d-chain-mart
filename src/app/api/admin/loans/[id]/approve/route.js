@@ -5,7 +5,12 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/user";
 import { prisma } from "@/lib/prisma";
-import { isAdminUser, addMonths, f2 } from "@/lib/loan-utils";
+import {
+  isAdminUser,
+  addMonths,
+  f2,
+  splitIntoInstallments,
+} from "@/lib/loan-utils";
 import { sendLoanEmail } from "@/lib/loan-email";
 
 export async function POST(req, { params }) {
@@ -111,22 +116,26 @@ export async function POST(req, { params }) {
               status: "UNPAID",
             };
           })
-        : Array.from({ length: loan.tenureMonths }, (_, index) => {
-            const dueDate = addMonths(firstDueDate, index);
-            const amount = f2(loan.monthlyEmi);
+        : // Every row used to be `monthlyEmi`, the rounded quotient, so the
+          // schedule could total a paisa less than the amount the customer
+          // agreed to. The remainder now lands on the final instalment.
+          splitIntoInstallments(installmentTotal, loan.tenureMonths).map(
+            (amount, index) => {
+              const dueDate = addMonths(firstDueDate, index);
 
-            return {
-              loanApplicationId: loan.id,
-              installmentNo: index + 1,
-              dueDate: new Date(dueDate),
-              originalDueDate: new Date(dueDate),
-              amount,
-              paidAmount: 0,
-              remainingAmount: amount,
-              lateFee: 0,
-              status: "UNPAID",
-            };
-          });
+              return {
+                loanApplicationId: loan.id,
+                installmentNo: index + 1,
+                dueDate: new Date(dueDate),
+                originalDueDate: new Date(dueDate),
+                amount,
+                paidAmount: 0,
+                remainingAmount: amount,
+                lateFee: 0,
+                status: "UNPAID",
+              };
+            }
+          );
 
     const updated = await prisma.$transaction(async (tx) => {
       await tx.installmentPayment.deleteMany({

@@ -74,3 +74,6 @@ temp/
 # package-lock.json
 # yarn.lock
 # pnpm-lock.yaml
+
+# source archives (prisma.zip contained a full .env with live secrets)
+*.zip

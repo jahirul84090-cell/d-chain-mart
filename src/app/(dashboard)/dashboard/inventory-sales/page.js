@@ -297,9 +297,20 @@ export default function SalesPage() {
   const handleDelete = async (id) => {
     if (!confirm("Delete this sale and restore stock?")) return;
     setDeleting(id);
+    setError("");
     try {
-      await fetch(`/api/admin/inventory/sales/${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/admin/inventory/sales/${id}`, {
+        method: "DELETE",
+      });
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || "Could not delete this sale.");
+      }
+
       loadAll();
+    } catch (e) {
+      setError(e.message);
     } finally {
       setDeleting(null);
     }

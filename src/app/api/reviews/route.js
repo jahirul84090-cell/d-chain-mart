@@ -1,17 +1,26 @@
 // app/api/reviews/route.js
 
 import { prisma } from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/user";
+import { requireAuthenticatedUser } from "@/lib/authCheck";
 import ImageKit from "imagekit";
 import { NextResponse } from "next/server";
 
 export async function POST(request) {
   try {
+    // The author is whoever is signed in. This used to be read from the form
+    // body, which let any caller post a review as any user.
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const userId = currentUser.id;
+
     const formData = await request.formData();
     const reviewText = formData.get("reviewText");
     const title = formData.get("title");
     const rating = parseInt(formData.get("rating"));
     const productId = formData.get("productId");
-    const userId = formData.get("userId");
     const files = formData.getAll("images");
 
     // Validate input
@@ -21,9 +30,15 @@ export async function POST(request) {
         { status: 400 }
       );
     }
-    if (!productId || !userId) {
+    if (!productId) {
       return NextResponse.json(
-        { error: "Product ID and User ID are required" },
+        { error: "Product ID is required" },
+        { status: 400 }
+      );
+    }
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return NextResponse.json(
+        { error: "Rating must be a whole number between 1 and 5" },
         { status: 400 }
       );
     }
@@ -57,6 +72,41 @@ export async function POST(request) {
           { status: 400 }
         );
       }
+    }
+
+    // Enforced here, not just in the client's eligibility call, which a
+    // caller can simply skip. Checked before uploading so a rejected review
+    // does not leave orphaned files in ImageKit.
+    const deliveredOrder = await prisma.order.findFirst({
+      where: {
+        userId,
+        status: "DELIVERED",
+        isPaid: true,
+        items: { some: { productId } },
+      },
+      select: { id: true },
+    });
+
+    if (!deliveredOrder) {
+      return NextResponse.json(
+        {
+          error:
+            "You can only review a product you have purchased and received.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const existingReview = await prisma.review.findFirst({
+      where: { productId, userId },
+      select: { id: true },
+    });
+
+    if (existingReview) {
+      return NextResponse.json(
+        { error: "You have already reviewed this product." },
+        { status: 409 }
+      );
     }
 
     // Initialize ImageKit
@@ -107,12 +157,26 @@ export async function POST(request) {
       { error: "Failed to submit review: " + error.message },
       { status: 500 }
     );
-  } finally {
-    await prisma.$disconnect();
   }
 }
 
+/**
+ * Moderation listing. Staff only.
+ *
+ * This projects `user.name` and `user.email` for every review on the store and
+ * accepts an `email` search on top, so unguarded it was a customer-email
+ * harvest for anyone holding any account — middleware proves a session exists,
+ * nothing more. It also exposes unapproved reviews, which are not public.
+ *
+ * The storefront does not read this: product pages render the reviews embedded
+ * in the product payload (see PUBLIC_PRODUCT_DETAIL_SELECT), and a customer's
+ * own pending reviews come from /api/reviews/pending. The only caller is
+ * components/Admin/Dashboard/reviews/ReviewManager.jsx.
+ */
 export async function GET(request) {
+  const authCheck = await requireAuthenticatedUser(request);
+  if (authCheck) return authCheck;
+
   const { searchParams } = new URL(request.url);
   const page = parseInt(searchParams.get("page")) || 1;
   const limit = parseInt(searchParams.get("limit")) || 10;

@@ -25,6 +25,10 @@ export function Combobox({
   value, // Currently selected value
   onValueChange, // Function to update the value
   placeholder = "Select an item...",
+  disabled = false,
+  id,
+  emptyMessage = "No item found.",
+  "aria-label": ariaLabel,
 }) {
   const [open, setOpen] = React.useState(false);
 
@@ -34,10 +38,17 @@ export function Combobox({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          // A <button> with no type defaults to submit. This trigger is used
+          // inside forms — the manual invoice builder among them — so opening the
+          // dropdown submitted the form instead of showing the options.
+          type="button"
+          id={id}
+          disabled={disabled}
           variant="outline"
           role="combobox"
           aria-expanded={open}
-          className="w-full justify-between font-normal text-left"
+          aria-label={ariaLabel}
+          className="w-full justify-between text-left font-normal"
         >
           {selectedItem ? selectedItem.label : placeholder}
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
@@ -47,7 +58,7 @@ export function Combobox({
         <Command>
           <CommandInput placeholder={placeholder} />
           <CommandList>
-            <CommandEmpty>No item found.</CommandEmpty>
+            <CommandEmpty>{emptyMessage}</CommandEmpty>
             <CommandGroup>
               {items.map((item) => (
                 <CommandItem

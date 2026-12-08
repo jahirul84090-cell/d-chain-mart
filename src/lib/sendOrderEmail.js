@@ -1,31 +1,34 @@
-import nodemailer from "nodemailer";
+import { getMailTransporter, mailFrom } from "@/lib/mail";
 
+/**
+ * Sends a transactional order email.
+ *
+ * Never throws: a mail outage must not roll back an order that is already
+ * committed. It returns a result instead of failing silently, so callers can
+ * surface or log the failure rather than assuming delivery.
+ */
 export async function sendOrderEmail({ email, subject, html }) {
-  try {
-    const transporter = nodemailer.createTransport({
-      host: process.env.EMAIL_SERVER_HOST,
-      port: process.env.EMAIL_SERVER_PORT,
-      auth: {
-        user: process.env.SMTPEMAIL,
-        pass: process.env.SMTPASSWORD,
-      },
-    });
+  if (!email) {
+    return { success: false, error: "Missing recipient email" };
+  }
 
-    await transporter.sendMail({
-      from: `"BD STORE" <${process.env.EMAIL_FROM}>`,
+  try {
+    const info = await getMailTransporter().sendMail({
+      from: mailFrom(),
       to: email,
-      subject: subject,
+      subject,
       html,
     });
 
-    // Corrected console.log statement
-    console.log("sendOrderEmail: Order email sent successfully", {
+    return { success: true, messageId: info.messageId };
+  } catch (error) {
+    console.error("sendOrderEmail: failed to send order email", {
       email,
       subject,
+      message: error.message,
       timestamp: new Date().toISOString(),
     });
-  } catch (error) {
-    console.error("Failed to send order email:", error); // Use console.error for
-    // throw new Error("Failed to send order email"); // Updated error message for clarity
+
+    return { success: false, error: error.message };
   }
 }

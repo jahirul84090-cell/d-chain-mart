@@ -31,8 +31,6 @@ import { Loader2 } from "lucide-react";
 import { toast } from "react-toastify";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { ToastContainer } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
 
 export default function AdminUserDetailsPage() {
   const router = useRouter();
@@ -42,6 +40,9 @@ export default function AdminUserDetailsPage() {
   const [expandedOrderId, setExpandedOrderId] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalOrders, setTotalOrders] = useState(0);
+  // Computed by the API across every order, not just the page on screen.
+  const [totalLTV, setTotalLTV] = useState(0);
+  const [averageOrderValue, setAverageOrderValue] = useState(0);
   const pageSize = 10;
 
   useEffect(() => {
@@ -59,15 +60,18 @@ export default function AdminUserDetailsPage() {
           const errorData = await response.json();
           throw new Error(errorData.error || "Failed to fetch user details");
         }
-        const { user, totalOrders } = await response.json();
+        const { user, totalOrders, lifetimeValue, averageOrderValue } =
+          await response.json();
         setUser(user);
         setTotalOrders(totalOrders);
+        setTotalLTV(Number(lifetimeValue) || 0);
+        setAverageOrderValue(Number(averageOrderValue) || 0);
       } catch (error) {
         console.error("Error fetching user details:", error);
         toast.error("Failed to load user details: " + error.message, {
           position: "top-right",
         });
-        router.push("/admin/users");
+        router.push("/dashboard/users");
       } finally {
         setLoading(false);
       }
@@ -102,26 +106,24 @@ export default function AdminUserDetailsPage() {
   };
 
   const totalPages = Math.ceil(totalOrders / pageSize);
-  const totalLTV =
-    user?.orders?.reduce((sum, order) => sum + order.orderTotal, 0) || 0;
-  const averageOrderValue = totalOrders > 0 ? totalLTV / totalOrders : 0;
+
 
   if (loading) {
     return (
-      <div className="container mx-auto p-6 flex justify-center items-center min-h-screen bg-gray-50">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+      <div className="container mx-auto p-6 flex justify-center items-center min-h-screen bg-background">
+        <Loader2 className="h-8 w-8 animate-spin text-blue-600 dark:text-blue-400" />
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="container mx-auto p-6 flex flex-col justify-center items-center min-h-screen bg-gray-50 text-gray-800">
-        <p className="text-gray-500 text-lg">User not found.</p>
+      <div className="container mx-auto p-6 flex flex-col justify-center items-center min-h-screen bg-background text-foreground">
+        <p className="text-muted-foreground text-lg">User not found.</p>
         <Button
           variant="outline"
-          onClick={() => router.push("/admin/users")}
-          className="mt-4 text-blue-500 border-blue-500 hover:bg-blue-50"
+          onClick={() => router.push("/dashboard/users")}
+          className="mt-4 text-blue-600 dark:text-blue-400 border-blue-500 hover:bg-blue-50 dark:bg-blue-400/10"
         >
           Back to Users
         </Button>
@@ -130,131 +132,130 @@ export default function AdminUserDetailsPage() {
   }
 
   return (
-    <div className="container mx-auto p-3 max-w-7xl min-h-screen  text-gray-800">
-      <ToastContainer position="bottom-right" />
+    <div className="container mx-auto p-3 max-w-7xl min-h-screen  text-foreground">
       <Button
         variant="outline"
-        onClick={() => router.push("/admin/users")}
-        className="mb-6 text-blue-500 border-blue-500 hover:bg-blue-50"
+        onClick={() => router.push("/dashboard/users")}
+        className="mb-6 text-blue-600 dark:text-blue-400 border-blue-500 hover:bg-blue-50 dark:bg-blue-400/10"
       >
         Back to Users
       </Button>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <Card className="shadow-lg bg-white border-gray-200">
+        <Card className="shadow-lg bg-card border-border">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-gray-500">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
               Total Orders
             </CardTitle>
-            <ShoppingBag className="h-4 w-4 text-gray-500" />
+            <ShoppingBag className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-gray-900">
+            <div className="text-2xl font-bold text-foreground">
               {totalOrders}
             </div>
           </CardContent>
         </Card>
-        <Card className="shadow-lg bg-white border-gray-200">
+        <Card className="shadow-lg bg-card border-border">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-gray-500">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
               Lifetime Value
             </CardTitle>
-            <DollarSign className="h-4 w-4 text-gray-500" />
+            <DollarSign className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-gray-900">
+            <div className="text-2xl font-bold text-foreground">
               {formatCurrency(totalLTV)}
             </div>
           </CardContent>
         </Card>
-        <Card className="shadow-lg bg-white border-gray-200">
+        <Card className="shadow-lg bg-card border-border">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-gray-500">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
               Average Order Value
             </CardTitle>
-            <DollarSign className="h-4 w-4 text-gray-500" />
+            <DollarSign className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-gray-900">
+            <div className="text-2xl font-bold text-foreground">
               {formatCurrency(averageOrderValue)}
             </div>
           </CardContent>
         </Card>
       </div>
 
-      <Card className="shadow-lg bg-white border-gray-200 rounded-xl overflow-hidden mb-8">
-        <CardHeader className="bg-gray-100 p-6 border-b border-gray-200">
-          <CardTitle className="text-2xl font-bold tracking-tight text-gray-900">
+      <Card className="shadow-lg bg-card border-border rounded-xl overflow-hidden mb-8">
+        <CardHeader className="bg-muted p-6 border-b border-border">
+          <CardTitle className="text-2xl font-bold tracking-tight text-foreground">
             User Profile
           </CardTitle>
-          <CardDescription className="text-gray-500">
+          <CardDescription className="text-muted-foreground">
             Detailed information about the user and their account.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <div className="space-y-1">
-              <p className="text-sm text-gray-500">User ID</p>
+              <p className="text-sm text-muted-foreground">User ID</p>
               <div className="flex items-center gap-2">
-                <p className="font-mono text-gray-800 break-all">{user.id}</p>
+                <p className="font-mono text-foreground break-all">{user.id}</p>
                 <Button variant="ghost" size="icon" onClick={handleCopyUserId}>
-                  <Copy className="h-4 w-4 text-blue-500" />
+                  <Copy className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                 </Button>
               </div>
             </div>
             <div className="space-y-1">
-              <p className="text-sm text-gray-500">Email</p>
-              <p className="text-gray-800 font-medium">{user.email}</p>
+              <p className="text-sm text-muted-foreground">Email</p>
+              <p className="text-foreground font-medium">{user.email}</p>
             </div>
             <div className="space-y-1">
-              <p className="text-sm text-gray-500">Name</p>
-              <p className="text-gray-800 font-medium">{user.name || "N/A"}</p>
+              <p className="text-sm text-muted-foreground">Name</p>
+              <p className="text-foreground font-medium">{user.name || "N/A"}</p>
             </div>
             <div className="space-y-1">
-              <p className="text-sm text-gray-500">Role</p>
-              <p className="text-gray-800 font-medium capitalize">
+              <p className="text-sm text-muted-foreground">Role</p>
+              <p className="text-foreground font-medium capitalize">
                 {formatRole(user.role)}
               </p>
             </div>
             <div className="space-y-1">
-              <p className="text-sm text-gray-500">Created At</p>
-              <p className="text-gray-800 font-medium">
-                {new Date(user.createdAt).toLocaleDateString()}
+              <p className="text-sm text-muted-foreground">Created At</p>
+              <p className="text-foreground font-medium">
+                {new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
               </p>
             </div>
             <div className="space-y-1">
-              <p className="text-sm text-gray-500">Updated At</p>
-              <p className="text-gray-800 font-medium">
-                {new Date(user.updatedAt).toLocaleDateString()}
+              <p className="text-sm text-muted-foreground">Updated At</p>
+              <p className="text-foreground font-medium">
+                {new Date(user.updatedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
               </p>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      <Card className="shadow-lg bg-white border-gray-200 rounded-xl overflow-hidden">
-        <CardHeader className="bg-gray-100 p-6 border-b border-gray-200">
-          <CardTitle className="text-2xl font-bold tracking-tight text-gray-900">
+      <Card className="shadow-lg bg-card border-border rounded-xl overflow-hidden">
+        <CardHeader className="bg-muted p-6 border-b border-border">
+          <CardTitle className="text-2xl font-bold tracking-tight text-foreground">
             Order History
           </CardTitle>
-          <CardDescription className="text-gray-500">
+          <CardDescription className="text-muted-foreground">
             A list of all past orders made by this user.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-6">
           <div className="overflow-x-auto">
             <Table>
-              <TableHeader className="bg-gray-100">
-                <TableRow className="border-gray-200">
+              <TableHeader className="bg-muted">
+                <TableRow className="border-border">
                   <TableHead className="w-[40px]"></TableHead>
-                  <TableHead className="text-gray-500">Order ID</TableHead>
-                  <TableHead className="text-gray-500">Total ($)</TableHead>
-                  <TableHead className="text-gray-500">Status</TableHead>
-                  <TableHead className="text-gray-500">
+                  <TableHead className="text-muted-foreground">Order ID</TableHead>
+                  <TableHead className="text-muted-foreground">Total ($)</TableHead>
+                  <TableHead className="text-muted-foreground">Status</TableHead>
+                  <TableHead className="text-muted-foreground">
                     Shipping Address
                   </TableHead>
-                  <TableHead className="text-gray-500">Created At</TableHead>
-                  <TableHead className="text-right text-gray-500">
+                  <TableHead className="text-muted-foreground">Created At</TableHead>
+                  <TableHead className="text-right text-muted-foreground">
                     Actions
                   </TableHead>
                 </TableRow>
@@ -266,43 +267,43 @@ export default function AdminUserDetailsPage() {
                       <TableRow
                         key={order.id}
                         onClick={() => handleExpandOrder(order.id)}
-                        className="cursor-pointer hover:bg-gray-100 transition-colors border-gray-200"
+                        className="cursor-pointer hover:bg-muted transition-colors border-border"
                       >
                         <TableCell>
                           <ChevronDown
-                            className={`h-4 w-4 transform transition-transform text-blue-500 ${
+                            className={`h-4 w-4 transform transition-transform text-blue-600 dark:text-blue-400 ${
                               expandedOrderId === order.id
                                 ? "rotate-180"
                                 : "rotate-0"
                             }`}
                           />
                         </TableCell>
-                        <TableCell className="font-medium text-gray-900">
+                        <TableCell className="font-medium text-foreground">
                           {order.id.slice(0, 8)}
                         </TableCell>
-                        <TableCell className="text-gray-700">
+                        <TableCell className="text-muted-foreground">
                           {formatCurrency(order.orderTotal)}
                         </TableCell>
                         <TableCell>
                           <Badge
                             variant="outline"
-                            className="capitalize border-gray-300 text-gray-500"
+                            className="capitalize border-border text-muted-foreground"
                           >
                             {order.status.toLowerCase()}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-gray-700">
+                        <TableCell className="text-muted-foreground">
                           {formatAddress(order.shippingAddress)}
                         </TableCell>
-                        <TableCell className="text-gray-700">
-                          {new Date(order.createdAt).toLocaleDateString()}
+                        <TableCell className="text-muted-foreground">
+                          {new Date(order.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
                         </TableCell>
                         <TableCell className="text-right">
                           <Link href={`/dashboard/order/${order.id}`}>
                             <Button
                               variant="outline"
                               size="icon"
-                              className="text-blue-500 border-blue-500 hover:bg-blue-50"
+                              className="text-blue-600 dark:text-blue-400 border-blue-500 hover:bg-blue-50 dark:bg-blue-400/10"
                             >
                               <SquareArrowOutUpRight className="h-4 w-4" />
                             </Button>
@@ -310,22 +311,22 @@ export default function AdminUserDetailsPage() {
                         </TableCell>
                       </TableRow>
                       {expandedOrderId === order.id && (
-                        <TableRow className="bg-gray-50">
+                        <TableRow className="bg-background">
                           <TableCell colSpan={7}>
-                            <div className="p-4 bg-white rounded-lg border border-gray-200">
-                              <h4 className="font-semibold text-lg mb-2 text-gray-900">
+                            <div className="p-4 bg-card rounded-lg border border-border">
+                              <h4 className="font-semibold text-lg mb-2 text-foreground">
                                 Order Items
                               </h4>
                               <Table>
                                 <TableHeader>
-                                  <TableRow className="bg-gray-100">
-                                    <TableHead className="text-gray-500">
+                                  <TableRow className="bg-muted">
+                                    <TableHead className="text-muted-foreground">
                                       Product Name
                                     </TableHead>
-                                    <TableHead className="text-gray-500">
+                                    <TableHead className="text-muted-foreground">
                                       Quantity
                                     </TableHead>
-                                    <TableHead className="text-gray-500">
+                                    <TableHead className="text-muted-foreground">
                                       Price Paid
                                     </TableHead>
                                   </TableRow>
@@ -334,15 +335,15 @@ export default function AdminUserDetailsPage() {
                                   {order.items.map((item) => (
                                     <TableRow
                                       key={item.id}
-                                      className="border-gray-200"
+                                      className="border-border"
                                     >
-                                      <TableCell className="text-gray-900">
+                                      <TableCell className="text-foreground">
                                         {item.productSnapshot.name}
                                       </TableCell>
-                                      <TableCell className="text-gray-700">
+                                      <TableCell className="text-muted-foreground">
                                         {item.quantity}
                                       </TableCell>
-                                      <TableCell className="text-gray-700">
+                                      <TableCell className="text-muted-foreground">
                                         {formatCurrency(item.pricePaid)}
                                       </TableCell>
                                     </TableRow>
@@ -359,7 +360,7 @@ export default function AdminUserDetailsPage() {
                   <TableRow>
                     <TableCell
                       colSpan={7}
-                      className="text-center text-gray-500 py-4"
+                      className="text-center text-muted-foreground py-4"
                     >
                       No orders found.
                     </TableCell>
@@ -375,11 +376,11 @@ export default function AdminUserDetailsPage() {
                 size="sm"
                 onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
                 disabled={currentPage <= 1}
-                className="text-blue-500 border-blue-500 hover:bg-blue-50"
+                className="text-blue-600 dark:text-blue-400 border-blue-500 hover:bg-blue-50 dark:bg-blue-400/10"
               >
                 <ChevronLeft className="h-4 w-4" />
               </Button>
-              <div className="text-sm text-gray-500">
+              <div className="text-sm text-muted-foreground">
                 Page {currentPage} of {totalPages}
               </div>
               <Button
@@ -389,7 +390,7 @@ export default function AdminUserDetailsPage() {
                   setCurrentPage((prev) => Math.min(prev + 1, totalPages))
                 }
                 disabled={currentPage >= totalPages}
-                className="text-blue-500 border-blue-500 hover:bg-blue-50"
+                className="text-blue-600 dark:text-blue-400 border-blue-500 hover:bg-blue-50 dark:bg-blue-400/10"
               >
                 <ChevronRight className="h-4 w-4" />
               </Button>

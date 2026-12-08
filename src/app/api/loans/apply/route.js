@@ -14,6 +14,10 @@ import {
   f2,
 } from "@/lib/loan-utils";
 import { sendLoanEmail } from "@/lib/loan-email";
+import {
+  isOwnLoanDocumentUrl,
+  withSignedLoanDocuments,
+} from "@/lib/loan-documents";
 
 const ALLOWED_TENURES = [3, 6];
 const REQUIRED_DOC_TYPES = ["nid_front", "nid_back", "selfie", "nominee_photo"];
@@ -186,7 +190,14 @@ export async function POST(req) {
         );
       }
 
-      if (!doc.url || !String(doc.url).startsWith("https://")) {
+      // The URL has to be one this application just wrote, in *this* applicant's
+      // folder. The old test was `startsWith("https://")`, which accepted any
+      // address on the internet: staff open these from the loans dashboard, so
+      // an applicant could choose what an admin's browser fetched, swap the
+      // image out after approval, and watch their own logs to see exactly when
+      // each review happened. The folder component additionally stops one
+      // applicant attaching another applicant's NID scan to their file.
+      if (!isOwnLoanDocumentUrl(doc.url, current.id)) {
         return NextResponse.json(
           {
             error: `Document "${doc.type}" has invalid URL. Please re-upload.`,
@@ -449,8 +460,10 @@ export async function GET(req) {
     });
 
     return NextResponse.json({
+      // Documents are private objects on ImageKit; the stored URL alone will not
+      // load. Signed here, per response, with a short expiry.
       loans: loans.map((loan) => ({
-        ...loan,
+        ...withSignedLoanDocuments(loan),
         totalCollected: f2(
           loan.payments.reduce(
             (sum, payment) => sum + Number(payment.amount),

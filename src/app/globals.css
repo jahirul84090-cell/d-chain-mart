@@ -1,6 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* Supplies the `prose` classes.
+ *
+ * Tailwind v4 takes plugins from CSS, not from tailwind.config.js. Without this
+ * line the whole `prose prose-sm prose-headings:* prose-ul:*` block on the
+ * product description tab (components/website/single product/SingleProduct.jsx)
+ * was inert: admin-authored rich text rendered with headings at body size and
+ * bullet lists with no bullets. */
+@plugin "@tailwindcss/typography";
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -45,6 +54,13 @@
 }
 
 :root {
+  /* Layout metrics. The sticky header and the fixed mobile bottom nav both
+     overlap page content, so anything that needs to clear them reads these
+     rather than hardcoding a pixel value. */
+  --site-header-mobile: 60px;
+  --site-header-desktop: 48px; /* the collapsed nav bar */
+  --bottom-nav-height: 56px;
+
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);

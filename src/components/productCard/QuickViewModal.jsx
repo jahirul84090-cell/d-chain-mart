@@ -350,7 +350,12 @@ const QuickViewContent = ({ product, setIsDialogOpen }) => {
 
     setIsAdding(true);
     try {
-      await addToCart(product.id, localQuantity, selectedSize, selectedColor);
+      await addToCart(product.id, localQuantity, selectedSize, selectedColor, {
+      name: product.name,
+      price: product.price,
+      image: product.mainImage,
+      slug: product.slug,
+    });
     } catch (err) {
       toast.error("Failed to add to cart.");
     } finally {
@@ -431,7 +436,12 @@ const QuickViewContent = ({ product, setIsDialogOpen }) => {
     if (!isInCart) {
       setIsAdding(true);
       try {
-        await addToCart(product.id, localQuantity, selectedSize, selectedColor);
+        await addToCart(product.id, localQuantity, selectedSize, selectedColor, {
+      name: product.name,
+      price: product.price,
+      image: product.mainImage,
+      slug: product.slug,
+    });
       } catch (err) {
         toast.error("Failed to add to cart for Buy Now.");
         setIsAdding(false);

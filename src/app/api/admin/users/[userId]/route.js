@@ -8,7 +8,8 @@ export async function GET(request, { params }) {
 
     if (authCheck) return authCheck;
 
-    const { userId } = params;
+    // Next 15 passes params as a promise to route handlers.
+    const { userId } = await params;
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get("page")) || 1;
     const pageSize = parseInt(searchParams.get("pageSize")) || 10;
@@ -18,9 +19,24 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: "Missing userId" }, { status: 400 });
     }
 
-    const totalOrders = await prisma.order.count({
-      where: { userId: userId },
-    });
+    // Aggregated over every order, not just the page being displayed.
+    //
+    // The client summed the ten orders it had been sent and presented the
+    // result as the customer's lifetime value, then divided that by the
+    // all-time order count to get an average — so both figures were wrong for
+    // anyone with more than one page of history, and wrong by a different
+    // amount on every page. A SUM belongs in the database.
+    const [totalOrders, orderTotals] = await Promise.all([
+      prisma.order.count({ where: { userId } }),
+      prisma.order.aggregate({
+        where: { userId },
+        _sum: { orderTotal: true },
+        _avg: { orderTotal: true },
+      }),
+    ]);
+
+    const lifetimeValue = orderTotals._sum.orderTotal ?? 0;
+    const averageOrderValue = orderTotals._avg.orderTotal ?? 0;
 
     const targetUser = await prisma.user.findUnique({
       where: { id: userId },
@@ -63,7 +79,7 @@ export async function GET(request, { params }) {
     }
 
     return NextResponse.json(
-      { user: targetUser, totalOrders },
+      { user: targetUser, totalOrders, lifetimeValue, averageOrderValue },
       { status: 200 }
     );
   } catch (error) {

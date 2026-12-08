@@ -31,6 +31,9 @@ import dynamic from "next/dynamic";
 import "react-quill-new/dist/quill.snow.css";
 import ImageViewer from "../Media/ImageViewer";
 import { Textarea } from "@/components/ui/textarea";
+import MarginHint from "./MarginHint";
+import { slugify } from "@/lib/format";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 // Use dynamic import to prevent server-side rendering
 const ReactQuill = dynamic(() => import("react-quill-new"), {
@@ -40,6 +43,9 @@ const ReactQuill = dynamic(() => import("react-quill-new"), {
 export default function AddProduct() {
   const [categories, setCategories] = useState([]);
   const [creating, setCreating] = useState(false);
+  // Once the slug has been edited by hand it stops following the name, so a
+  // deliberate slug is never silently overwritten by a later title tweak.
+  const [slugEdited, setSlugEdited] = useState(false);
   const [mainImageViewerOpen, setMainImageViewerOpen] = useState(false);
   const [imagesViewerOpen, setImagesViewerOpen] = useState(false);
   const router = useRouter();
@@ -51,6 +57,7 @@ export default function AddProduct() {
       description: "",
       shortdescription: "",
       price: "",
+      buyingPrice: "",
       oldPrice: "",
       discount: 0,
       stockAmount: "",
@@ -66,6 +73,12 @@ export default function AddProduct() {
       images: [],
     },
   });
+
+  // Guards the browser-level exits and gives Back/Cancel something to ask
+  // with. `creating` is excluded so a successful save navigates freely.
+  const { confirmLeave } = useUnsavedChanges(
+    form.formState.isDirty && !creating
+  );
 
   const quillModules = {
     toolbar: [
@@ -94,6 +107,13 @@ export default function AddProduct() {
 
   useEffect(() => {
     const subscription = form.watch((value, { name }) => {
+      // The slug is unique and required, and it used to be typed by hand: a
+      // capital letter, a space or an apostrophe produced a broken or clashing
+      // URL that only failed at save time.
+      if (name === "name" && !slugEdited) {
+        form.setValue("slug", slugify(value.name), { shouldValidate: true });
+      }
+
       if (name === "price" || name === "oldPrice") {
         const price = parseFloat(value.price);
         const oldPrice = parseFloat(value.oldPrice);
@@ -108,7 +128,7 @@ export default function AddProduct() {
     });
 
     return () => subscription.unsubscribe();
-  }, [form]);
+  }, [form, slugEdited]);
 
   async function handleCreate(data) {
     setCreating(true);
@@ -146,15 +166,18 @@ export default function AddProduct() {
   return (
     <div className="container mx-auto p-6 max-w-4xl">
       <Card className="shadow-lg">
-        <CardHeader className="bg-gray-50 border-b">
+        <CardHeader className="bg-muted border-b">
           <div className="flex justify-between items-center">
-            <CardTitle className="text-2xl font-semibold text-gray-800">
+            <CardTitle className="text-2xl font-semibold text-foreground">
               Add Product
             </CardTitle>
             <Button
+              type="button"
               variant="outline"
-              onClick={() => router.push("/dashboard/product/manage")}
-              className="border-gray-300"
+              onClick={() =>
+                confirmLeave(() => router.push("/dashboard/product/manage"))
+              }
+              className="border-border"
             >
               <ArrowLeft className="h-4 w-4 mr-2" /> Back
             </Button>
@@ -177,7 +200,7 @@ export default function AddProduct() {
                       <Input
                         {...field}
                         placeholder="Product name"
-                        className="border-gray-300"
+                        className="border-border"
                       />
                     </FormControl>
                     <FormMessage />
@@ -195,7 +218,11 @@ export default function AddProduct() {
                       <Input
                         {...field}
                         placeholder="product-slug"
-                        className="border-gray-300"
+                        className="border-border"
+                        onChange={(event) => {
+                          setSlugEdited(true);
+                          field.onChange(slugify(event.target.value));
+                        }}
                       />
                     </FormControl>
                     <FormMessage />
@@ -214,7 +241,7 @@ export default function AddProduct() {
                         placeholder="A brief summary of the product (max 200 characters)"
                         rows={3}
                         maxLength={200}
-                        className="border-gray-300"
+                        className="border-border"
                       />
                     </FormControl>
                     <FormMessage />
@@ -266,9 +293,55 @@ export default function AddProduct() {
                           field.onChange(e);
                           form.trigger("oldPrice");
                         }}
-                        className="border-gray-300"
+                        className="border-border"
                       />
                     </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              {/*
+                * Purchase cost. The column existed and checkout snapshotted it
+                * onto every OrderItem for margin reporting, but no form ever
+                * captured it — so it stayed 0 and every profit figure in the
+                * dashboard read as if goods cost nothing.
+                */}
+              <FormField
+                control={form.control}
+                name="buyingPrice"
+                rules={{
+                  min: { value: 0, message: "Buying price must be non-negative" },
+                  validate: (value) => {
+                    if (value === "" || value === undefined || value === null) {
+                      return true;
+                    }
+                    return (
+                      Number.isFinite(parseFloat(value)) ||
+                      "Buying price must be a number"
+                    );
+                  },
+                }}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Buying Price (cost)</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        className="border-border"
+                        onChange={(e) => {
+                          field.onChange(e);
+                          form.trigger("buyingPrice");
+                        }}
+                      />
+                    </FormControl>
+                    <MarginHint
+                      price={form.watch("price")}
+                      buyingPrice={form.watch("buyingPrice")}
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
@@ -295,7 +368,7 @@ export default function AddProduct() {
                         type="number"
                         step="0.01"
                         placeholder="0.00 (optional)"
-                        className="border-gray-300"
+                        className="border-border"
                       />
                     </FormControl>
                     <FormMessage />
@@ -313,7 +386,7 @@ export default function AddProduct() {
                         {...field}
                         type="number"
                         placeholder="0"
-                        className="border-gray-300"
+                        className="border-border"
                         readOnly
                       />
                     </FormControl>
@@ -336,7 +409,7 @@ export default function AddProduct() {
                         {...field}
                         type="number"
                         placeholder="0"
-                        className="border-gray-300"
+                        className="border-border"
                       />
                     </FormControl>
                     <FormMessage />
@@ -353,7 +426,7 @@ export default function AddProduct() {
                       <Input
                         {...field}
                         placeholder="S,M,L,XL (optional)"
-                        className="border-gray-300"
+                        className="border-border"
                       />
                     </FormControl>
                     <FormMessage />
@@ -370,7 +443,7 @@ export default function AddProduct() {
                       <Input
                         {...field}
                         placeholder="Red,Blue,Green (optional)"
-                        className="border-gray-300"
+                        className="border-border"
                       />
                     </FormControl>
                     <FormMessage />
@@ -389,7 +462,7 @@ export default function AddProduct() {
                         onValueChange={field.onChange}
                         value={field.value}
                       >
-                        <SelectTrigger className="border-gray-300">
+                        <SelectTrigger className="border-border">
                           <SelectValue placeholder="Select a category" />
                         </SelectTrigger>
                         <SelectContent>
@@ -417,7 +490,7 @@ export default function AddProduct() {
                         <Input
                           {...field}
                           placeholder="Select main image"
-                          className="border-gray-300"
+                          className="border-border"
                           readOnly
                         />
                         <Button
@@ -459,7 +532,7 @@ export default function AddProduct() {
                               : ""
                           }
                           placeholder="Select additional images"
-                          className="border-gray-300"
+                          className="border-border"
                           readOnly
                         />
                         <Button
@@ -568,8 +641,11 @@ export default function AddProduct() {
               </div>
               <div className="flex justify-end space-x-2">
                 <Button
+                  type="button"
                   variant="outline"
-                  onClick={() => router.push("/dashboard/product/manage")}
+                  onClick={() =>
+                    confirmLeave(() => router.push("/dashboard/product/manage"))
+                  }
                   disabled={creating}
                 >
                   Cancel
