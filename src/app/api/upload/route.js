@@ -1,17 +1,24 @@
-// app/api/upload/route.js
+// app/api/upload/route.js — admin media library (staff only).
 import { NextResponse } from "next/server";
 import ImageKit from "imagekit";
 import { prisma } from "@/lib/prisma";
 import { requireAuthenticatedUser } from "@/lib/authCheck";
+import { detectImageType, safeFileName } from "@/lib/image-file";
+import { cleanText } from "@/lib/sanitize";
+
+export const runtime = "nodejs";
+
+const MAX_SIZE = 10 * 1024 * 1024; // 10MB
+const MAX_FILES = 10;
 
 export async function GET(request) {
   const authCheck = await requireAuthenticatedUser(request);
 
   if (authCheck) return authCheck;
   const { searchParams } = new URL(request.url);
-  const page = parseInt(searchParams.get("page")) || 1;
-  const limit = parseInt(searchParams.get("limit")) || 20;
-  const search = searchParams.get("search") || "";
+  const page = Math.max(1, parseInt(searchParams.get("page")) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit")) || 20));
+  const search = (searchParams.get("search") || "").trim().slice(0, 100);
 
   try {
     const where = search
@@ -36,52 +43,51 @@ export async function GET(request) {
     return NextResponse.json({ images, total }, { status: 200 });
   } catch (error) {
     console.error("Error fetching images:", error);
-    return NextResponse.json(
-      { error: "Failed to fetch images: " + error.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to fetch images" }, { status: 500 });
   }
 }
 
 export async function POST(request) {
+  const authCheck = await requireAuthenticatedUser(request);
+
+  if (authCheck) return authCheck;
   try {
     const formData = await request.formData();
-    const files = formData.getAll("files");
+    const files = formData.getAll("files").filter((f) => f && typeof f !== "string");
     const titles = formData.getAll("titles");
     const altTexts = formData.getAll("altTexts");
-    const validTypes = ["image/jpeg", "image/png", "image/jpg"];
-    const maxSize = 10 * 1024 * 1024; // 10MB
-    const maxFiles = 10;
 
-    // Validate number of files
-    if (files.length > maxFiles) {
+    if (files.length === 0) {
+      return NextResponse.json({ error: "No images were selected." }, { status: 400 });
+    }
+    if (files.length > MAX_FILES) {
       return NextResponse.json(
-        { error: `Maximum ${maxFiles} images allowed.` },
+        { error: `Maximum ${MAX_FILES} images allowed.` },
         { status: 400 }
       );
     }
 
-    // Validate file types and sizes
+    // Check every file before uploading any of them. The type comes from the
+    // file's own bytes, not from the name or MIME type the browser sent.
+    const prepared = [];
     for (const file of files) {
-      if (!validTypes.includes(file.type)) {
+      if (file.size > MAX_SIZE) {
         return NextResponse.json(
-          {
-            error: `File type not allowed: ${file.name}. Only JPG, PNG, and JPEG files are supported.`,
-          },
+          { error: "File size too large. Each file must be under 10MB." },
           { status: 400 }
         );
       }
-      if (file.size > maxSize) {
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const type = detectImageType(buffer);
+      if (!type) {
         return NextResponse.json(
-          {
-            error: `File size too large: ${file.name}. Each file must be under 10MB.`,
-          },
+          { error: "File type not allowed. Only JPG, PNG and WebP images are supported." },
           { status: 400 }
         );
       }
+      prepared.push({ buffer, fileName: safeFileName(file.name, type.ext) });
     }
 
-    // Initialize ImageKit
     const imagekit = new ImageKit({
       publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
       privateKey: process.env.IMAGEKIT_PRIVATE_KEY,
@@ -89,44 +95,26 @@ export async function POST(request) {
     });
 
     const uploadedMedia = [];
-
-    // Upload files to ImageKit
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
+    for (let i = 0; i < prepared.length; i++) {
       const uploadResponse = await imagekit.upload({
-        file: buffer,
-        fileName: file.name,
+        file: prepared[i].buffer,
+        fileName: prepared[i].fileName,
         folder: "/Uploads",
+        useUniqueFileName: true,
       });
 
       uploadedMedia.push({
         url: uploadResponse.url,
-        title: titles[i] || null,
-        altText: altTexts[i] || null,
+        title: cleanText(titles[i], 255) || null,
+        altText: cleanText(altTexts[i], 255) || null,
       });
     }
 
-    // Save to database using Media model
-    await prisma.media.createMany({
-      data: uploadedMedia.map((media) => ({
-        url: media.url,
-        title: media.title,
-        altText: media.altText,
-      })),
-    });
+    await prisma.media.createMany({ data: uploadedMedia });
 
-    // Fetch all media
-    const allMedia = await prisma.media.findMany();
-
-    return NextResponse.json(allMedia, { status: 201 });
+    return NextResponse.json({ uploaded: uploadedMedia }, { status: 201 });
   } catch (error) {
     console.error("Error uploading images:", error);
-    return NextResponse.json(
-      { error: "Failed to upload images: " + error.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to upload images" }, { status: 500 });
   }
 }

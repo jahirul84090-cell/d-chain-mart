@@ -1,12 +1,30 @@
 /**
- * File: app/api/admin/loans/[id]/approve/route.js
+ * POST /api/admin/loans/[id]/approve
+ *
+ * Approves a pending application: builds the installment schedule, takes the
+ * product out of stock, saves the profit figures and starts the down payment
+ * window.
  */
 
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getCurrentUser } from "@/lib/user";
 import { prisma } from "@/lib/prisma";
-import { isAdminUser, addMonths, f2 } from "@/lib/loan-utils";
+import { isAdminUser, addMonths, f2, splitIntoInstallments } from "@/lib/loan-utils";
 import { sendLoanEmail } from "@/lib/loan-email";
+import { getActiveLoanSettings } from "@/lib/loan-plans";
+import { cleanText } from "@/lib/sanitize";
+import {
+  LoanError,
+  loanProfit,
+  lockLoan,
+  reserveLoanStock,
+  writeLoanAudit,
+} from "@/lib/loan-service";
+
+const validDate = (value) => {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date : null;
+};
 
 export async function POST(req, { params }) {
   try {
@@ -17,173 +35,149 @@ export async function POST(req, { params }) {
     }
 
     const { id } = await params;
-    const { adminNote, loanStartDate, customSchedule } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const adminNote = cleanText(body.adminNote, 1000);
+    const customSchedule = Array.isArray(body.customSchedule) ? body.customSchedule : [];
 
-    const loan = await prisma.loanApplication.findUnique({
-      where: { id },
-    });
-
-    if (!loan) {
-      return NextResponse.json({ error: "Loan not found." }, { status: 404 });
+    const startDate = body.loanStartDate ? validDate(body.loanStartDate) : new Date();
+    if (!startDate) {
+      return NextResponse.json({ error: "Invalid loan start date." }, { status: 400 });
     }
 
-    if (!["PENDING", "REVIEWING"].includes(loan.status)) {
-      return NextResponse.json(
-        { error: `Cannot approve status: ${loan.status}.` },
-        { status: 400 }
-      );
-    }
+    const settings = await getActiveLoanSettings(prisma);
 
-    const installmentTotal = f2(
-      Number(loan.totalPayable) - Number(loan.downPayment)
-    );
+    const updated = await prisma.$transaction(
+      async (tx) => {
+        const loan = await lockLoan(tx, id);
 
-    if (installmentTotal <= 0) {
-      return NextResponse.json(
-        { error: "Invalid installment total. Check totalPayable and downPayment." },
-        { status: 400 }
-      );
-    }
-
-    if (Array.isArray(customSchedule) && customSchedule.length > 0) {
-      if (customSchedule.length !== loan.tenureMonths) {
-        return NextResponse.json(
-          {
-            error: `Custom schedule has ${customSchedule.length} rows but tenure is ${loan.tenureMonths}.`,
-          },
-          { status: 400 }
-        );
-      }
-
-      for (let i = 0; i < customSchedule.length; i++) {
-        const row = customSchedule[i];
-
-        if (!row.dueDate || isNaN(new Date(row.dueDate).getTime())) {
-          return NextResponse.json(
-            { error: `Row ${i + 1}: invalid dueDate.` },
-            { status: 400 }
-          );
+        if (!loan) throw new LoanError("Loan not found.", 404);
+        if (!["PENDING", "REVIEWING"].includes(loan.status)) {
+          throw new LoanError(`Cannot approve status: ${loan.status}.`);
         }
 
-        if (!row.amount || Number(row.amount) <= 0) {
-          return NextResponse.json(
-            { error: `Row ${i + 1}: amount must be > 0.` },
-            { status: 400 }
-          );
+        // What the customer pays in installments: everything except the down payment.
+        const installmentTotal = f2(Number(loan.totalPayable) - Number(loan.downPayment));
+        if (installmentTotal <= 0) {
+          throw new LoanError("Invalid installment total. Check totalPayable and downPayment.");
         }
-      }
 
-      const customTotal = f2(
-        customSchedule.reduce((sum, row) => sum + Number(row.amount || 0), 0)
-      );
+        const firstDueDate = new Date(startDate);
+        firstDueDate.setDate(firstDueDate.getDate() + Number(loan.firstEmiDelayDays || 30));
 
-      if (Math.abs(customTotal - installmentTotal) > 0.01) {
-        return NextResponse.json(
-          {
-            error: `Custom schedule total must be ৳${installmentTotal}. Current total is ৳${customTotal}.`,
-          },
-          { status: 400 }
-        );
-      }
-    }
-
-    const startDate = loanStartDate ? new Date(loanStartDate) : new Date();
-
-    const firstDueDate = new Date(startDate);
-    firstDueDate.setDate(
-      firstDueDate.getDate() + Number(loan.firstEmiDelayDays || 30)
-    );
-
-    const installments =
-      Array.isArray(customSchedule) && customSchedule.length > 0
-        ? customSchedule.map((row, index) => {
-            const amount = f2(row.amount);
-
-            return {
-              loanApplicationId: loan.id,
-              installmentNo: index + 1,
-              dueDate: new Date(row.dueDate),
-              originalDueDate: new Date(row.dueDate),
-              amount,
-              paidAmount: 0,
-              remainingAmount: amount,
-              lateFee: 0,
-              status: "UNPAID",
-            };
-          })
-        : Array.from({ length: loan.tenureMonths }, (_, index) => {
-            const dueDate = addMonths(firstDueDate, index);
-            const amount = f2(loan.monthlyEmi);
-
-            return {
-              loanApplicationId: loan.id,
-              installmentNo: index + 1,
-              dueDate: new Date(dueDate),
-              originalDueDate: new Date(dueDate),
-              amount,
-              paidAmount: 0,
-              remainingAmount: amount,
-              lateFee: 0,
-              status: "UNPAID",
-            };
+        let rows;
+        if (customSchedule.length > 0) {
+          if (customSchedule.length !== loan.tenureMonths) {
+            throw new LoanError(
+              `Custom schedule has ${customSchedule.length} rows but tenure is ${loan.tenureMonths}.`
+            );
+          }
+          rows = customSchedule.map((row, index) => {
+            const dueDate = validDate(row?.dueDate);
+            const amount = f2(row?.amount);
+            if (!dueDate) throw new LoanError(`Row ${index + 1}: invalid due date.`);
+            if (!(amount > 0)) throw new LoanError(`Row ${index + 1}: amount must be greater than 0.`);
+            return { dueDate, amount };
           });
+          const customTotal = f2(rows.reduce((sum, row) => sum + row.amount, 0));
+          if (Math.abs(customTotal - installmentTotal) > 0.01) {
+            throw new LoanError(
+              `Custom schedule total must be ৳${installmentTotal}. Current total is ৳${customTotal}.`
+            );
+          }
+        } else {
+          // Equal installments; the last one absorbs any rounding remainder so
+          // the schedule adds up to exactly what is owed.
+          rows = splitIntoInstallments(installmentTotal, loan.tenureMonths).map((amount, index) => ({
+            dueDate: addMonths(firstDueDate, index),
+            amount,
+          }));
+        }
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.installmentPayment.deleteMany({
-        where: { loanApplicationId: loan.id },
-      });
+        // Take the unit out of stock now, so it cannot be sold to someone else
+        // while the customer arranges the down payment.
+        await reserveLoanStock(tx, loan);
 
-      await tx.installmentPayment.createMany({
-        data: installments,
-      });
+        const product = await tx.product.findUnique({
+          where: { id: loan.productId },
+          // Selecting the field explicitly overrides the global "hide cost price" rule.
+          select: { buyingPrice: true },
+        });
 
-      return tx.loanApplication.update({
-        where: { id: loan.id },
-        data: {
-          status: "DOWN_PAYMENT_PENDING",
-          approvedAt: new Date(),
-          loanStartDate: startDate,
-          firstDueDate,
-          ...(adminNote?.trim() && {
-            adminNote: adminNote.trim(),
-          }),
-        },
-        include: {
-          user: {
-            select: {
-              email: true,
-              name: true,
-            },
+        await tx.installmentPayment.deleteMany({ where: { loanApplicationId: loan.id } });
+        await tx.installmentPayment.createMany({
+          data: rows.map((row, index) => ({
+            loanApplicationId: loan.id,
+            installmentNo: index + 1,
+            dueDate: row.dueDate,
+            originalDueDate: row.dueDate,
+            amount: row.amount,
+            paidAmount: 0,
+            remainingAmount: row.amount,
+            lateFee: 0,
+            status: "UNPAID",
+          })),
+        });
+
+        const approvedAt = new Date();
+        const downPaymentDueAt = new Date(
+          approvedAt.getTime() + Number(settings.downPaymentWindowHours || 48) * 60 * 60 * 1000
+        );
+
+        await writeLoanAudit(tx, {
+          loanId: loan.id,
+          actor: current,
+          action: "approve",
+          details: {
+            installments: rows.length,
+            installmentTotal,
+            customSchedule: customSchedule.length > 0,
+            downPaymentDueAt,
           },
-          product: {
-            select: {
-              name: true,
-            },
+        });
+
+        return tx.loanApplication.update({
+          where: { id: loan.id },
+          data: {
+            status: "DOWN_PAYMENT_PENDING",
+            approvedAt,
+            loanStartDate: startDate,
+            firstDueDate: rows[0].dueDate,
+            downPaymentDueAt,
+            ...loanProfit({
+              productPrice: loan.productPrice,
+              buyingPrice: product?.buyingPrice || 0,
+              totalPayable: loan.totalPayable,
+            }),
+            ...(adminNote && { adminNote }),
           },
-        },
-      });
+          include: {
+            user: { select: { email: true, name: true } },
+            product: { select: { name: true } },
+          },
+        });
+      },
+      { timeout: 15000 }
+    );
+
+    after(async () => {
+      try {
+        await sendLoanEmail({ type: "DOWN_PAYMENT_PENDING", loan: updated });
+      } catch (emailError) {
+        console.error("[LOAN_APPROVE_EMAIL_ERROR]", emailError);
+      }
     });
-
-    try {
-      await sendLoanEmail({
-        type: "DOWN_PAYMENT_PENDING",
-        loan: updated,
-      });
-    } catch (emailError) {
-      console.error("[LOAN_APPROVE_EMAIL_ERROR]", emailError);
-    }
 
     return NextResponse.json({
       message: "Approved. Awaiting down payment.",
       loan: updated,
-      installmentCount: installments.length,
+      installmentCount: updated.tenureMonths,
     });
   } catch (err) {
+    if (err instanceof LoanError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     console.error("[POST /api/admin/loans/[id]/approve]", err);
 
-    return NextResponse.json(
-      { error: "Internal server error." },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Internal server error." }, { status: 500 });
   }
 }

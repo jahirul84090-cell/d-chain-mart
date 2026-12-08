@@ -1,16 +1,13 @@
 import OrdersChart from "@/components/Admin/Dashboard/Dashboard-Main/OrdersChart";
 import Summary from "@/components/Admin/Dashboard/Dashboard-Main/Summary";
-import React from "react";
 
-const page = () => {
+export const metadata = { title: "Dashboard" };
+
+export default function Page() {
   return (
-    <>
-      <div className="p-6 space-y-8">
-        <Summary />
-        <OrdersChart />
-      </div>
-    </>
+    <div className="space-y-6 p-4 sm:p-6">
+      <Summary />
+      <OrdersChart />
+    </div>
   );
-};
-
-export default page;
+}

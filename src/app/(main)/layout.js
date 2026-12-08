@@ -1,15 +1,12 @@
 import ClickToTop from "@/components/others/ClickTop";
-import FloatingMessenger from "@/components/others/FloatingMessenger";
 import Footer from "@/components/others/Footer";
+import HideOnRoutes from "@/components/others/HideOnRoutes";
 import EcommerceHeader from "@/components/others/Header";
+import WhatsAppButton from "@/components/others/WhatsAppButton";
+import { getCategories, safely } from "@/lib/storefront";
+import { toJsonLd } from "@/lib/jsonld";
+import { ORGANIZATION_ID, SITE_NAME as siteName, SITE_URL as siteUrl } from "@/lib/site";
 
-const siteName = process.env.SITE_NAME || "D Chin Mart";
-const siteUrl = (
-  process.env.BASE_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  "https://dchinmart.com"
-).replace(/\/+$/, "");
 
 export const metadata = {
   metadataBase: new URL(siteUrl),
@@ -21,13 +18,9 @@ export const metadata = {
   },
 
   description:
-    "D Chin Mart is Bangladesh's trusted online store. Shop electronics, fashion, home goods & more with fast delivery across BD. Best prices guaranteed, cash on delivery and EMI facilities available.",
+    "Shop mobiles, laptops, electronics and accessories online in Bangladesh at D Chin Mart. Cash on delivery, EMI facilities and delivery across the country.",
 
   applicationName: siteName,
-
-  alternates: {
-    canonical: "/",
-  },
 
   robots: {
     index: true,
@@ -45,10 +38,10 @@ export const metadata = {
     type: "website",
     url: siteUrl,
     siteName,
-    locale: "bn_BD",
+    locale: "en_BD",
     title: "D Chin Mart — Online Shopping in Bangladesh",
     description:
-      "Shop top products in Bangladesh with fast delivery, secure checkout & great deals. Electronics, fashion, home goods & more.",
+      "Shop mobiles, laptops, electronics and accessories online in Bangladesh with cash on delivery and EMI facilities.",
     images: [
       {
         url: `${siteUrl}/og-default.png`,
@@ -74,8 +67,6 @@ export const metadata = {
     apple: "/apple-touch-icon.png",
   },
 
-  manifest: "/site.webmanifest",
-
   keywords: [
     "D Chin Mart",
     "D Chin Mart Bangladesh",
@@ -89,61 +80,55 @@ export const metadata = {
   ],
 };
 
-export default function MainLayout({ children }) {
-  const orgJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "OnlineStore",
-    name: siteName,
-    url: siteUrl,
-    logo: `${siteUrl}/logo.png`,
-    image: `${siteUrl}/og-default.png`,
-    description:
-      "D Chin Mart is an online shopping platform in Bangladesh for mobiles, laptops, electronics, accessories and EMI shopping.",
-    address: {
-      "@type": "PostalAddress",
-      addressCountry: "BD",
-    },
-    areaServed: {
-      "@type": "Country",
-      name: "Bangladesh",
-    },
-    sameAs: [],
-  };
+export default async function MainLayout({ children }) {
+  const categories = await safely(getCategories(), null);
 
   const websiteJsonLd = {
     "@context": "https://schema.org",
     "@type": "WebSite",
+    "@id": `${siteUrl}#website`,
     name: siteName,
     url: siteUrl,
+    inLanguage: "en-BD",
+    publisher: { "@id": ORGANIZATION_ID },
     potentialAction: {
       "@type": "SearchAction",
-      target: `${siteUrl}/search?q={search_term_string}`,
+      target: `${siteUrl}/allproducts?q={search_term_string}`,
       "query-input": "required name=search_term_string",
     },
   };
 
   return (
-    <>
+    // Classic sticky footer: this column fills at least the full viewport
+    // height, and main (flex-1) absorbs any leftover space, so the footer
+    // sits at the bottom of the screen on short pages instead of floating up
+    // right under the content. Pages with enough content push it down and
+    // scroll normally, exactly as before.
+    <div className="flex min-h-screen flex-col">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(websiteJsonLd) }}
       />
 
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
-      />
-
-      <EcommerceHeader />
-<ClickToTop/>
-{/* <FloatingMessenger/> */}
-      <main className="main-content overflow-x-hidden">
-      
-          {children}
-     
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-lg focus:ring-2 focus:ring-primary"
+      >
+        Skip to content
+      </a>
+      <EcommerceHeader initialCategories={categories ?? undefined} />
+      <ClickToTop />
+      {/* A focused checkout: nothing pulling attention away from paying. */}
+      <HideOnRoutes routes={["/checkout"]}>
+        <WhatsAppButton />
+      </HideOnRoutes>
+      <main id="main-content" className="main-content flex-1 overflow-x-hidden">
+        {children}
       </main>
 
       <Footer />
-    </>
+      {/* Room for the fixed bottom navigation on phones. */}
+      <div className="h-14 md:hidden" aria-hidden="true" />
+    </div>
   );
 }

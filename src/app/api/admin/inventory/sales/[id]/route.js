@@ -1,19 +1,16 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/user";
+import { requireStaff } from "@/lib/authCheck";
 import { prisma } from "@/lib/prisma";
 
 export async function DELETE(req, { params }) {
   try {
-    const current = await getCurrentUser();
+    // Shop inventory is internal business data: staff only.
+    const { user: current, response } = await requireStaff();
+    if (response) return response;
 
-    if (!current) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-    }
-
+    const { id } = await params;
     const sale = await prisma.inventorySale.findUnique({
-      where: {
-        id: params.id,
-      },
+      where: { id },
     });
 
     if (!sale) {
@@ -23,15 +20,9 @@ export async function DELETE(req, { params }) {
       );
     }
 
-    if (sale.ownerId !== current.id) {
-      return NextResponse.json({ error: "Forbidden." }, { status: 403 });
-    }
-
     await prisma.$transaction([
       prisma.inventorySale.delete({
-        where: {
-          id: params.id,
-        },
+        where: { id },
       }),
 
       prisma.inventoryProduct.update({

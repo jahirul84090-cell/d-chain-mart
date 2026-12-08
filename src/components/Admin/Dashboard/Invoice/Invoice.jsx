@@ -3,70 +3,58 @@
 import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
-import {
-  Loader2,
-  PlusCircle,
-  Trash2,
-  Save,
-  Users,
-  Truck,
-  ShoppingCart,
-  DollarSign,
-  CreditCard,
-  MapPin,
-} from "lucide-react";
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
+import { Loader2, Plus, Trash2 } from "lucide-react";
+import { toast } from "react-toastify";
 
 import { Combobox } from "@/components/ui/combobox";
+import AdminPageHeader from "@/components/Admin/Dashboard/AdminPageHeader";
+import { formatBDT, orderNumber } from "@/lib/format";
 
-// Helper function for currency formatting (Bangladeshi Taka - BDT)
-const formatCurrency = (amount) => {
+// One empty line, ready to be filled in.
+const emptyLine = () => ({
+  id: Date.now() + Math.random(),
+  productId: "",
+  productName: "",
+  quantity: 1,
+  price: 0,
+  snapshot: {},
+});
+
+/* ── One panel of the order pad ──────────────────────────────── */
+function Panel({ title, action, children }) {
   return (
-    (amount || 0).toLocaleString("en-BD", {
-      style: "currency",
-      currency: "BDT",
-    }) || "৳0.00"
+    <section className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900">
+      <div className="flex items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 px-5 py-4">
+        <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">{title}</h2>
+        {action}
+      </div>
+      <div className="p-5">{children}</div>
+    </section>
   );
-};
+}
 
-// --- Component Start ---
+// Only one field on this form is genuinely optional, so that is the one
+// that gets marked. Red is left to mean an error.
+function Optional() {
+  return <span className="ml-2 text-xs font-normal text-gray-500 dark:text-gray-400">optional</span>;
+}
 
 export default function ManualInvoiceCreatorPage() {
   const router = useRouter();
 
-  // --- State Management (Omitted for brevity) ---
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [shippingStreet, setShippingStreet] = useState("");
   const [shippingCity, setShippingCity] = useState("");
   const [shippingState, setShippingState] = useState("");
   const [shippingZipCode, setShippingZipCode] = useState("");
-  const [shippingCountry, setShippingCountry] = useState("");
+  const [shippingCountry, setShippingCountry] = useState("Bangladesh");
   const [shippingPhoneNumber, setShippingPhoneNumber] = useState("");
-  const [lineItems, setLineItems] = useState([
-    {
-      id: Date.now(),
-      productId: "",
-      productName: "",
-      quantity: 1,
-      price: 0,
-      snapshot: {},
-    },
-  ]);
+  const [lineItems, setLineItems] = useState([emptyLine()]);
   const [deliveryFee, setDeliveryFee] = useState(0);
-  const [selectedPaymentMethodName, setSelectedPaymentMethodMethodName] =
-    useState("");
+  const [selectedPaymentMethodName, setSelectedPaymentMethodName] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [availableProducts, setAvailableProducts] = useState([]);
@@ -74,36 +62,40 @@ export default function ManualInvoiceCreatorPage() {
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
   const [isLoadingPaymentMethods, setIsLoadingPaymentMethods] = useState(false);
 
-  // Memoized product list for Combobox
-  const productComboboxItems = useMemo(() => {
-    return availableProducts.map((p) => ({
-      label: `${p.name} (${formatCurrency(p.price)})`,
-      value: p.id,
-    }));
-  }, [availableProducts]);
+  const productComboboxItems = useMemo(
+    () =>
+      availableProducts.map((p) => ({
+        label: `${p.name} · ${formatBDT(p.price)}`,
+        value: p.id,
+      })),
+    [availableProducts]
+  );
 
-  // Memoized payment methods for Combobox
-  const paymentMethodComboboxItems = useMemo(() => {
-    return availablePaymentMethods.map((pm) => ({
-      label: pm.name,
-      value: pm.name,
-    }));
-  }, [availablePaymentMethods]);
+  const paymentMethodComboboxItems = useMemo(
+    () => availablePaymentMethods.map((pm) => ({ label: pm.name, value: pm.name })),
+    [availablePaymentMethods]
+  );
 
-  // --- Data Fetching Effects (Omitted for brevity) ---
   useEffect(() => {
     const fetchProducts = async () => {
       setIsLoadingProducts(true);
       try {
-        const response = await fetch("/api/admin/product");
-        if (!response.ok) {
-          throw new Error("Failed to fetch products.");
+        // The product API returns pages of up to 100; load them all so every
+        // product can be picked (capped so a huge catalogue cannot hang the page).
+        const all = [];
+        for (let page = 1; page <= 30; page++) {
+          const response = await fetch(`/api/admin/product?limit=100&page=${page}&sortBy=newest`);
+          if (!response.ok) {
+            throw new Error("Could not load the products");
+          }
+          const data = await response.json();
+          all.push(...(data.products || []));
+          if (page >= (data.totalPages || 1)) break;
         }
-        const data = await response.json();
-        setAvailableProducts(data.products || []);
+        setAvailableProducts(all);
       } catch (error) {
         console.error("Error fetching products:", error);
-        toast.error("Failed to load products: " + error.message);
+        toast.error(error.message);
       } finally {
         setIsLoadingProducts(false);
       }
@@ -117,13 +109,13 @@ export default function ManualInvoiceCreatorPage() {
       try {
         const response = await fetch("/api/admin/payment-methods");
         if (!response.ok) {
-          throw new Error("Failed to fetch payment methods.");
+          throw new Error("Could not load the payment methods");
         }
         const data = await response.json();
         setAvailablePaymentMethods(data.paymentMethods || []);
       } catch (error) {
         console.error("Error fetching payment methods:", error);
-        toast.error("Failed to load payment methods: " + error.message);
+        toast.error(error.message);
       } finally {
         setIsLoadingPaymentMethods(false);
       }
@@ -131,25 +123,10 @@ export default function ManualInvoiceCreatorPage() {
     fetchPaymentMethods();
   }, []);
 
-  // --- Handlers ---
-  const handleAddItem = () => {
-    setLineItems([
-      ...lineItems,
-      {
-        id: Date.now(),
-        productId: "",
-        productName: "",
-        quantity: 1,
-        price: 0,
-        snapshot: {},
-      },
-    ]);
-  };
+  const handleAddItem = () => setLineItems((items) => [...items, emptyLine()]);
 
-  const handleRemoveItem = (id) => {
-    const newLineItems = lineItems.filter((item) => item.id !== id);
-    setLineItems(newLineItems);
-  };
+  const handleRemoveItem = (id) =>
+    setLineItems((items) => items.filter((item) => item.id !== id));
 
   const handleItemChange = (itemId, field, value) => {
     const newLineItems = [...lineItems];
@@ -184,26 +161,17 @@ export default function ManualInvoiceCreatorPage() {
     setLineItems(newLineItems);
   };
 
-  // --- Calculations ---
-  const calculateSubtotal = () => {
-    return lineItems.reduce(
-      (total, item) => total + item.quantity * item.price,
-      0
-    );
-  };
+  const subtotal = lineItems.reduce(
+    (total, item) => total + item.quantity * item.price,
+    0
+  );
+  const total = subtotal + (parseFloat(deliveryFee) || 0);
 
-  const calculateTotal = () => {
-    const subtotal = calculateSubtotal();
-    const fee = parseFloat(deliveryFee) || 0;
-    return subtotal + fee;
-  };
-
-  // --- Submission Handler (Omitted for brevity) ---
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
 
-    const requiredFields = [
+    const missing = [
       customerEmail,
       customerName,
       shippingStreet,
@@ -212,18 +180,24 @@ export default function ManualInvoiceCreatorPage() {
       shippingCountry,
       shippingPhoneNumber,
       selectedPaymentMethodName,
-    ];
-
-    const hasEmptyField = requiredFields.some((field) => !field);
-    const hasInvalidLineItem = lineItems.some(
+    ].some((field) => !field);
+    const badLine = lineItems.some(
       (item) => !item.productId || item.quantity <= 0 || item.price <= 0
     );
-    const hasNoLineItems = lineItems.length === 0;
 
-    if (hasEmptyField || hasInvalidLineItem || hasNoLineItems) {
-      toast.error(
-        "Please complete all customer and shipping fields, and ensure all line items have a selected product, quantity > 0, and price > 0."
-      );
+    // Say which part is wrong, rather than listing every rule at once.
+    if (missing) {
+      toast.error("Fill in the customer, address and payment method");
+      setIsSubmitting(false);
+      return;
+    }
+    if (lineItems.length === 0) {
+      toast.error("Add at least one product");
+      setIsSubmitting(false);
+      return;
+    }
+    if (badLine) {
+      toast.error("Every line needs a product, a quantity and a price");
       setIsSubmitting(false);
       return;
     }
@@ -259,365 +233,295 @@ export default function ManualInvoiceCreatorPage() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to create invoice.");
+        throw new Error(errorData.error || "Could not create the order");
       }
 
-      const { newOrder } = await response.json();
-      toast.success(`Invoice for Order #${newOrder.id} created successfully!`);
+      const { newOrder, emailSent, message } = await response.json();
+      if (emailSent === false) toast.warn(message);
+      else toast.success(`Order ${orderNumber(newOrder.id)} created`);
       router.push(`/dashboard/order/manage`);
     } catch (error) {
       console.error("Error creating invoice:", error);
-      toast.error("Creation Error: " + error.message);
+      toast.error(error.message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // --- Render ---
   return (
-    <div className="container mx-auto p-4 sm:p-6 lg:p-8 max-w-7xl min-h-screen">
-      <ToastContainer position="top-center" autoClose={5000} />
-      <Card className="shadow-2xl border-2 border-gray-100 rounded-xl overflow-hidden">
-        {/* Header */}
-        <CardHeader className="bg-gray-800 text-white p-6 sm:p-8">
-          <CardTitle className="text-3xl font-extrabold tracking-tight flex items-center">
-            <Save className="mr-3 h-8 w-8 text-indigo-400" /> Manual Order &amp;
-            Invoice Creator
-          </CardTitle>
-          <CardDescription className="text-gray-400 mt-1">
-            Generate a new sales order and associated invoice for a customer.
-          </CardDescription>
-        </CardHeader>
-        {/* Content */}
-        <CardContent className="p-6 md:p-8 space-y-10">
-          <form onSubmit={handleSubmit} className="space-y-10">
-            {/* Customer & Shipping Details */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-              {/* Customer Card (omitted for brevity) */}
-              <Card className="bg-white border border-gray-200 shadow-md">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <Users className="mr-2 h-6 w-6 text-indigo-600" /> Customer
-                    Details
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6 space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="customerName">
-                      Customer Name <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="customerName"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="e.g., John Doe"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="customerEmail">
-                      Customer Email <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="customerEmail"
-                      type="email"
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="e.g., john.doe@example.com"
-                      required
-                    />
-                  </div>
-                </CardContent>
-              </Card>
+    <div className="space-y-6 p-4 sm:p-6">
+      <AdminPageHeader
+        title="Manual order"
+        description="Write up a sale taken at the counter or over the phone, and send the customer an invoice"
+      />
 
-              {/* Shipping Card (omitted for brevity) */}
-              <Card className="bg-white border border-gray-200 shadow-md">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <MapPin className="mr-2 h-6 w-6 text-indigo-600" /> Shipping
-                    Address
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2 col-span-full">
-                      <Label htmlFor="street">
-                        Street Address <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="street"
-                        value={shippingStreet}
-                        onChange={(e) => setShippingStreet(e.target.value)}
-                        placeholder="123 Main St"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="city">
-                        City <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="city"
-                        value={shippingCity}
-                        onChange={(e) => setShippingCity(e.target.value)}
-                        placeholder="Anytown"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="state">State / Province</Label>
-                      <Input
-                        id="state"
-                        value={shippingState}
-                        onChange={(e) => setShippingState(e.target.value)}
-                        placeholder="CA"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="zipCode">
-                        Zip / Postal Code{" "}
-                        <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="zipCode"
-                        value={shippingZipCode}
-                        onChange={(e) => setShippingZipCode(e.target.value)}
-                        placeholder="12345"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="country">
-                        Country <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="country"
-                        value={shippingCountry}
-                        onChange={(e) => setShippingCountry(e.target.value)}
-                        placeholder="Bangladesh"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="phoneNumber">
-                        Phone Number <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        id="phoneNumber"
-                        type="tel"
-                        value={shippingPhoneNumber}
-                        onChange={(e) => setShippingPhoneNumber(e.target.value)}
-                        placeholder="+8801XXXXXXXXX"
-                        required
-                      />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Panel title="Customer">
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="customerName">Name</Label>
+                <Input
+                  id="customerName"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Rahim Uddin"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="customerEmail">Email</Label>
+                <Input
+                  id="customerEmail"
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="rahim@example.com"
+                  required
+                />
+                <p className="text-xs text-gray-500 dark:text-gray-400">The invoice is sent here</p>
+              </div>
             </div>
+          </Panel>
 
-            <Separator className="my-8" />
+          <Panel title="Delivery address">
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="street">Street</Label>
+                <Input
+                  id="street"
+                  value={shippingStreet}
+                  onChange={(e) => setShippingStreet(e.target.value)}
+                  placeholder="House 12, Road 5, Dhanmondi"
+                  required
+                />
+              </div>
 
-            {/* Line Items - NEW: Added z-20 for higher stacking context */}
-            <Card className="bg-white border border-gray-200 shadow-lg relative z-20">
-              <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
-                <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                  <ShoppingCart className="mr-2 h-6 w-6 text-indigo-600" /> Line
-                  Items
-                </CardTitle>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddItem}
-                  className="font-semibold text-indigo-600 border-indigo-600 hover:bg-indigo-50 transition-colors"
-                >
-                  <PlusCircle className="mr-2 h-4 w-4" /> Add Item
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="city">City</Label>
+                  <Input
+                    id="city"
+                    value={shippingCity}
+                    onChange={(e) => setShippingCity(e.target.value)}
+                    placeholder="Dhaka"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="state" className="flex items-baseline">
+                    Area
+                    <Optional />
+                  </Label>
+                  <Input
+                    id="state"
+                    value={shippingState}
+                    onChange={(e) => setShippingState(e.target.value)}
+                    placeholder="Dhanmondi"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-2">
+                  <Label htmlFor="zipCode">Postcode</Label>
+                  <Input
+                    id="zipCode"
+                    value={shippingZipCode}
+                    onChange={(e) => setShippingZipCode(e.target.value)}
+                    placeholder="1205"
+                    className="tabular-nums"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="country">Country</Label>
+                  <Input
+                    id="country"
+                    value={shippingCountry}
+                    onChange={(e) => setShippingCountry(e.target.value)}
+                    placeholder="Bangladesh"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="phoneNumber">Phone</Label>
+                  <Input
+                    id="phoneNumber"
+                    type="tel"
+                    value={shippingPhoneNumber}
+                    onChange={(e) => setShippingPhoneNumber(e.target.value)}
+                    placeholder="01712345678"
+                    className="tabular-nums"
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+          </Panel>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-3">
+          {/* The lines being sold */}
+          <div className="lg:col-span-2">
+            <Panel
+              title="Products"
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={handleAddItem} className="gap-2">
+                  <Plus className="size-4" aria-hidden="true" />
+                  Add a line
                 </Button>
-              </CardHeader>
-              <CardContent className="space-y-6 pt-6">
-                {lineItems.map((item, index) => (
-                  <div
-                    key={item.id}
-                    // Retain relative positioning here for z-index to work
-                    className="relative flex flex-col md:flex-row items-end gap-4 p-4 rounded-lg border border-gray-300 bg-gray-50"
-                    style={{ overflow: "hidden" }}
-                  >
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4 w-full">
-                      <div
-                        className="space-y-2 col-span-1 md:col-span-2 relative overflow-hidden"
-                        // Setting a very high Z-index on the Combobox container, descending for later items.
-                        style={{ zIndex: 50 - index }}
-                      >
-                        <Label>
-                          Product <span className="text-red-500">*</span>
-                        </Label>
-                        {isLoadingProducts ? (
-                          <div className="flex h-10 items-center justify-center rounded-md bg-white border border-gray-300">
-                            <Loader2 className="h-4 w-4 animate-spin text-gray-500" />
-                          </div>
-                        ) : (
-                          <Combobox
-                            items={productComboboxItems}
-                            value={item.productId}
-                            onValueChange={(value) =>
-                              handleItemChange(item.id, "productId", value)
-                            }
-                            placeholder="Search or select product..."
-                          />
-                        )}
-                      </div>
+              }
+            >
+              {lineItems.length === 0 ? (
+                <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                  Add at least one product
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  {lineItems.map((item, index) => (
+                    <div
+                      key={item.id}
+                      // Each row's dropdown has to sit above the rows below it.
+                      className="relative rounded-xl border border-gray-200 dark:border-gray-700 p-4"
+                      style={{ zIndex: lineItems.length - index }}
+                    >
+                      <div className="flex flex-wrap items-end gap-4">
+                        <div className="min-w-0 flex-1 basis-64 space-y-2">
+                          <Label>Product</Label>
+                          {isLoadingProducts ? (
+                            <div className="flex h-9 items-center rounded-md border border-gray-200 dark:border-gray-700 px-3">
+                              <Loader2 className="size-4 animate-spin text-gray-400 dark:text-gray-500" aria-hidden="true" />
+                            </div>
+                          ) : (
+                            <Combobox
+                              items={productComboboxItems}
+                              value={item.productId}
+                              onValueChange={(value) =>
+                                handleItemChange(item.id, "productId", value)
+                              }
+                              placeholder="Search a product"
+                            />
+                          )}
+                        </div>
 
-                      {/* Quantity Input */}
-                      <div className="space-y-2">
-                        <Label>
-                          Quantity <span className="text-red-500">*</span>
-                        </Label>
-                        <Input
-                          type="number"
-                          value={item.quantity}
-                          onChange={(e) =>
-                            handleItemChange(
-                              item.id,
-                              "quantity",
-                              e.target.value
-                            )
-                          }
-                          min="1"
-                          required
-                          placeholder="1"
-                        />
-                      </div>
-                      {/* Price Input */}
-                      <div className="space-y-2">
-                        <Label>
-                          Unit Price ({formatCurrency(0).slice(0, 1)}){" "}
-                          <span className="text-red-500">*</span>
-                        </Label>
-                        <Input
-                          type="number"
-                          value={item.price}
-                          onChange={(e) =>
-                            handleItemChange(item.id, "price", e.target.value)
-                          }
-                          min="0.01"
-                          step="0.01"
-                          required
-                          placeholder="0.00"
-                        />
+                        <div className="w-24 space-y-2">
+                          <Label>Quantity</Label>
+                          <Input
+                            type="number"
+                            value={item.quantity}
+                            onChange={(e) =>
+                              handleItemChange(item.id, "quantity", e.target.value)
+                            }
+                            min="1"
+                            required
+                            className="tabular-nums"
+                          />
+                        </div>
+
+                        <div className="w-32 space-y-2">
+                          <Label>Unit price ৳</Label>
+                          <Input
+                            type="number"
+                            value={item.price}
+                            onChange={(e) =>
+                              handleItemChange(item.id, "price", e.target.value)
+                            }
+                            min="0.01"
+                            step="0.01"
+                            required
+                            className="tabular-nums"
+                          />
+                        </div>
+
+                        <div className="w-28 space-y-2">
+                          <Label>Line total</Label>
+                          <p className="flex h-9 items-center justify-end text-sm font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                            {formatBDT(item.quantity * item.price)}
+                          </p>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleRemoveItem(item.id)}
+                          aria-label={`Remove line ${index + 1}`}
+                          className="size-9 text-gray-500 dark:text-gray-400 hover:text-red-600"
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                        </Button>
                       </div>
                     </div>
-                    {/* Remove Button */}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleRemoveItem(item.id)}
-                      className="text-red-500 hover:text-red-700 p-2 shrink-0 h-10 w-10"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          </div>
+
+          {/* What the customer pays */}
+          <Panel title="Order summary">
+            <div className="space-y-5">
+              <div className="space-y-2">
+                <Label htmlFor="paymentMethod">Payment method</Label>
+                {isLoadingPaymentMethods ? (
+                  <div className="flex h-9 items-center rounded-md border border-gray-200 dark:border-gray-700 px-3">
+                    <Loader2 className="size-4 animate-spin text-gray-400 dark:text-gray-500" aria-hidden="true" />
                   </div>
-                ))}
-                {lineItems.length === 0 && (
-                  <p className="text-center text-gray-500 py-4 border-dashed border-2 rounded-lg">
-                    No items added. Please add at least one product.
-                  </p>
+                ) : (
+                  <Combobox
+                    items={paymentMethodComboboxItems}
+                    value={selectedPaymentMethodName}
+                    onValueChange={setSelectedPaymentMethodName}
+                    placeholder="Choose how it is paid"
+                  />
                 )}
-              </CardContent>
-            </Card>
+              </div>
 
-            <Separator className="my-8" />
+              <div className="space-y-2">
+                <Label htmlFor="deliveryFee">Delivery fee ৳</Label>
+                <Input
+                  id="deliveryFee"
+                  type="number"
+                  value={deliveryFee}
+                  onChange={(e) => setDeliveryFee(e.target.value)}
+                  min="0"
+                  step="0.01"
+                  className="tabular-nums"
+                />
+              </div>
 
-            {/* Payment and Summary (Omitted for brevity) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              <Card className="bg-white border border-gray-200 shadow-md">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <CreditCard className="mr-2 h-6 w-6 text-indigo-600" />
-                    Payment Method
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6">
-                  <div className="space-y-2">
-                    <Label htmlFor="paymentMethod">
-                      Payment Method Name{" "}
-                      <span className="text-red-500">*</span>
-                    </Label>
-                    {isLoadingPaymentMethods ? (
-                      <div className="flex h-10 items-center justify-center rounded-md bg-gray-100 border border-gray-300">
-                        <Loader2 className="h-4 w-4 animate-spin text-gray-500" />
-                      </div>
-                    ) : (
-                      <Combobox
-                        items={paymentMethodComboboxItems}
-                        value={selectedPaymentMethodName}
-                        onValueChange={setSelectedPaymentMethodMethodName}
-                        placeholder="Select payment method..."
-                      />
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
+              <dl className="space-y-2 border-t border-gray-100 dark:border-gray-800 pt-5 text-sm">
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="text-gray-500 dark:text-gray-400">Subtotal</dt>
+                  <dd className="tabular-nums text-gray-900 dark:text-gray-100">{formatBDT(subtotal)}</dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="text-gray-500 dark:text-gray-400">Delivery</dt>
+                  <dd className="tabular-nums text-gray-900 dark:text-gray-100">
+                    {formatBDT(parseFloat(deliveryFee) || 0)}
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-4 border-t border-gray-100 dark:border-gray-800 pt-3">
+                  <dt className="font-medium text-gray-900 dark:text-gray-100">Total</dt>
+                  <dd className="text-xl font-semibold tabular-nums text-gray-900 dark:text-gray-100">
+                    {formatBDT(total)}
+                  </dd>
+                </div>
+              </dl>
 
-              <Card className="bg-white border border-gray-200 shadow-md flex flex-col justify-between">
-                <CardHeader className="border-b pb-4">
-                  <CardTitle className="flex items-center text-xl font-bold text-gray-800">
-                    <DollarSign className="mr-2 h-6 w-6 text-indigo-600" />{" "}
-                    Order Summary
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6 space-y-6">
-                  <div className="flex items-center justify-between text-lg text-gray-600">
-                    <div>Subtotal:</div>
-                    <div>{formatCurrency(calculateSubtotal())}</div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="deliveryFee">
-                      Delivery Fee ({formatCurrency(0).slice(0, 1)})
-                    </Label>
-                    <Input
-                      id="deliveryFee"
-                      type="number"
-                      value={deliveryFee}
-                      onChange={(e) => setDeliveryFee(e.target.value)}
-                      min="0"
-                      step="0.01"
-                      placeholder="0.00"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between text-3xl font-extrabold text-gray-900 border-t pt-4">
-                    <div>Total:</div>
-                    <div>{formatCurrency(calculateTotal())}</div>
-                  </div>
-
-                  <Button
-                    type="submit"
-                    disabled={isSubmitting || lineItems.length === 0}
-                    className="w-full h-12 text-lg font-semibold bg-indigo-600 hover:bg-indigo-700 transition-colors shadow-lg"
-                  >
-                    {isSubmitting ? (
-                      <>
-                        <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                        Generating Invoice...
-                      </>
-                    ) : (
-                      <>
-                        <Save className="mr-2 h-5 w-5" />
-                        Create Order &amp; Invoice
-                      </>
-                    )}
-                  </Button>
-                </CardContent>
-              </Card>
+              <Button
+                type="submit"
+                disabled={isSubmitting || lineItems.length === 0}
+                className="w-full gap-2"
+              >
+                {isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                {isSubmitting ? "Creating" : "Create order and invoice"}
+              </Button>
             </div>
-          </form>
-        </CardContent>
-      </Card>
+          </Panel>
+        </div>
+      </form>
     </div>
   );
 }

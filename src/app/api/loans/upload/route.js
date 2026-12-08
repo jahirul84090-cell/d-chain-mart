@@ -24,18 +24,14 @@
 import { NextResponse } from "next/server";
 import ImageKit from "imagekit";
 import { getCurrentUser } from "@/lib/user";
+import { detectImageType } from "@/lib/image-file";
+import { limitRequest } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
 const MAX_BYTES = 1 * 1024 * 1024; // 1 MB
-
-const ALLOWED_MIME = [
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-];
 
 const ALLOWED_TYPES = [
   "nid_front",
@@ -63,6 +59,16 @@ export async function POST(req) {
       );
     }
 
+    // A full application needs 4 photos; this leaves room for retries
+    // without letting one account fill the storage.
+    const limited = limitRequest(req, "loan-upload", {
+      key: current.id,
+      limit: 20,
+      windowMs: 60 * 60 * 1000,
+      message: "Too many uploads. Please try again in an hour.",
+    });
+    if (limited) return limited;
+
     const formData = await req.formData();
 
     const file = formData.get("file");
@@ -86,13 +92,10 @@ export async function POST(req) {
       );
     }
 
-    // ── Validate MIME type ──
-    if (!ALLOWED_MIME.includes(file.type)) {
+    // ── Reject oversized files before reading them into memory ──
+    if (file.size > MAX_BYTES) {
       return NextResponse.json(
-        {
-          error:
-            "Invalid file type. Only JPG and PNG images are accepted.",
-        },
+        { error: "File exceeds the 1 MB limit. Please compress your image." },
         { status: 400 }
       );
     }
@@ -122,8 +125,17 @@ export async function POST(req) {
       );
     }
 
+    // ── Validate the real file type from its bytes (not the browser's claim) ──
+    const type = detectImageType(buffer);
+    if (!type || type.ext === "webp") {
+      return NextResponse.json(
+        { error: "Invalid file type. Only JPG and PNG images are accepted." },
+        { status: 400 }
+      );
+    }
+
     // ── Build filename ──
-    const ext = file.type === "image/png" ? "png" : "jpg";
+    const ext = type.ext;
 
     const fileName = `loan_${documentType}_${current.id}_${Date.now()}.${ext}`;
 
@@ -132,9 +144,11 @@ export async function POST(req) {
       file: buffer,
       fileName,
       folder: `/loans/${current.id}`,
-      useUniqueFileName: false,
+      useUniqueFileName: true,
       tags: ["loan", documentType, String(current.id)],
-      isPrivateFile: false,
+      // ID documents must never be publicly reachable; they are served
+      // through short-lived signed URLs (see src/lib/loan-documents.js).
+      isPrivateFile: true,
     });
 
     return NextResponse.json({
@@ -143,14 +157,14 @@ export async function POST(req) {
       name: uploaded.name,
       documentType,
       size: buffer.byteLength,
-      mimeType: file.type,
+      mimeType: type.mime,
     });
   } catch (err) {
     console.error("[POST /api/loans/upload]", err);
 
     return NextResponse.json(
       {
-        error: err?.message || "Internal server error.",
+        error: "Upload failed. Please try again.",
       },
       { status: 500 }
     );

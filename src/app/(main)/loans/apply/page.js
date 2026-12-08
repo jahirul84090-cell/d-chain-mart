@@ -40,9 +40,13 @@ import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from "@/comp
 import {
   Package, CreditCard, User, IdCard, FileText, CheckCircle2, ChevronLeft,
   ChevronRight, BadgeCheck, Loader2, AlertCircle, Info, ShieldCheck, Clock,
-  TrendingUp, Banknote, Calendar, ReceiptText, Upload, X, Camera, MapPin,
-  Phone, UserCheck, CheckCheck, ImageIcon, Zap, Star, ArrowRight,
+  TrendingUp, Banknote, ReceiptText, Upload, X, Camera, MapPin,
+  Phone, UserCheck, CheckCheck, ImageIcon, Zap, Star,
 } from "lucide-react";
+import { LOAN_PLAN_RATES } from "@/lib/loan-plans";
+import { formatBDT } from "@/lib/format";
+import { addMonths } from "@/lib/loan-utils";
+import { parseOptions } from "@/lib/product-options";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -54,41 +58,60 @@ const STEPS = [
   { id: 5, label: "Review",    icon: FileText   },
 ];
 
-// Two hard-coded loan plans
-const LOAN_PLANS = [
+// Look of each plan card, used in order (shortest plan first).
+// Every plan shares one quiet treatment; which one is chosen is told by the
+// selection state (a filled border and a check), not by which hue a plan was
+// handed. accent/badgeCls/textCls/bgCls/headerCls/ringCls keep their old
+// names so every call site below needs no further change.
+const PLAN_STYLES = [
   {
-    months:      3,
-    annualRate:  10,
-    label:       "3-Month Plan",
-    shortLabel:  "3M",
-    badge:       "Best Value",
-    badgeCls:    "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
-    icon:        Zap,
-    accent:      "border-emerald-400 dark:border-emerald-600",
-    headerCls:   "from-emerald-500 to-teal-600",
-    textCls:     "text-emerald-600 dark:text-emerald-400",
-    bgCls:       "bg-emerald-50 dark:bg-emerald-950/20",
-    ringCls:     "ring-emerald-400 dark:ring-emerald-600",
-    description: "Pay quickly with 10% flat interest on the product price.",
-    pros:        ["10% flat interest", "Interest on product price", "Debt-free in 3 months"],
+    badge:     "Best value",
+    badgeCls:  "bg-muted text-foreground",
+    icon:      Zap,
+    accent:    "border-foreground/40",
+    headerCls: "",
+    textCls:   "text-foreground",
+    bgCls:     "bg-muted",
+    ringCls:   "ring-foreground/30",
   },
   {
-    months:      6,
-    annualRate:  20,
-    label:       "6-Month Plan",
-    shortLabel:  "6M",
-    badge:       "Flexible",
-    badgeCls:    "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-    icon:        Star,
-    accent:      "border-blue-400 dark:border-blue-600",
-    headerCls:   "from-blue-500 to-indigo-600",
-    textCls:     "text-blue-600 dark:text-blue-400",
-    bgCls:       "bg-blue-50 dark:bg-blue-950/20",
-    ringCls:     "ring-blue-400 dark:ring-blue-600",
-    description: "Lower monthly payments with 20% flat interest on the product price.",
-    pros:        ["20% flat interest", "Interest on product price", "6-month flexibility"],
+    badge:     "Flexible",
+    badgeCls:  "bg-muted text-foreground",
+    icon:      Star,
+    accent:    "border-foreground/40",
+    headerCls: "",
+    textCls:   "text-foreground",
+    bgCls:     "bg-muted",
+    ringCls:   "ring-foreground/30",
   },
 ];
+
+// Plans come from the loan settings ({ months: flat % }), so staff can change
+// them without a code change. LOAN_PLAN_RATES is only the fallback.
+function buildPlans(planRates) {
+  const rates = planRates && Object.keys(planRates).length ? planRates : LOAN_PLAN_RATES;
+  return Object.keys(rates)
+    .map(Number)
+    .filter((months) => Number.isInteger(months) && months > 0)
+    .sort((a, b) => a - b)
+    .map((months, index) => {
+      const rate = Number(rates[months]);
+      const style = PLAN_STYLES[index % PLAN_STYLES.length];
+      return {
+        ...style,
+        badge:       index < PLAN_STYLES.length ? style.badge : `${months} months`,
+        months,
+        annualRate:  rate,
+        label:       `${months}-Month Plan`,
+        shortLabel:  `${months}M`,
+        description:
+          index === 0
+            ? `Pay quickly with ${rate}% flat interest on the product price.`
+            : `Lower monthly payments with ${rate}% flat interest on the product price.`,
+        pros: [`${rate}% flat interest`, "Interest on product price", index === 0 ? `Debt-free in ${months} months` : `${months}-month flexibility`],
+      };
+    });
+}
 
 const JOB_TYPES = [
   "Government Employee", "Private Employee", "Business Owner",
@@ -101,10 +124,10 @@ const RELATION_TYPES = [
 ];
 
 const DOC_SLOTS = [
-  { key: "nid_front",     label: "NID Front",       hint: "Front side of your National ID Card", icon: IdCard,    color: "blue"   },
-  { key: "nid_back",      label: "NID Back",        hint: "Back side of your National ID Card",  icon: IdCard,    color: "indigo" },
-  { key: "selfie",        label: "Selfie with NID", hint: "Hold your NID beside your face",       icon: Camera,    color: "violet" },
-  { key: "nominee_photo", label: "Nominee Photo",   hint: "Clear portrait photo of your nominee", icon: UserCheck, color: "rose"   },
+  { key: "nid_front",     label: "NID front",       hint: "Front side of your national ID card", icon: IdCard },
+  { key: "nid_back",      label: "NID back",        hint: "Back side of your national ID card",  icon: IdCard },
+  { key: "selfie",        label: "Selfie with NID", hint: "Hold your NID beside your face",       icon: Camera },
+  { key: "nominee_photo", label: "Nominee photo",   hint: "Clear portrait photo of your nominee", icon: UserCheck },
 ];
 
 const MAX_BYTES    = 1 * 1024 * 1024;
@@ -112,7 +135,8 @@ const ALLOWED_MIME = ["image/jpeg", "image/jpg", "image/png"];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const fmt  = (n) => `৳${Number(n || 0).toLocaleString("en-BD", { maximumFractionDigits: 0 })}`;
+// Same money format as the rest of the site.
+const fmt = (n) => formatBDT(n || 0);
 const f2   = (n) => parseFloat(parseFloat(n).toFixed(2));
 const fmtBytes = (b) => b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(2)} MB`;
 
@@ -134,7 +158,8 @@ function calcFlatLoan(productPrice, downPayment, interestPct, months) {
   const interestAmount = f2(price * (rate / 100));
   const totalPayable = f2(price + interestAmount);
   const remainingPayable = f2(Math.max(0, totalPayable - dp));
-  const monthlyEmi = f2(remainingPayable / tenure);
+  // Same rule as the server: rounded down, the last installment takes the rest.
+  const monthlyEmi = Math.floor((remainingPayable * 100) / tenure) / 100;
 
   return {
     interestAmount,
@@ -144,16 +169,23 @@ function calcFlatLoan(productPrice, downPayment, interestPct, months) {
   };
 }
 
-function buildSchedule(monthlyEmi, months, firstDueDate) {
+function buildSchedule(remainingPayable, months, firstDueDate) {
+  const cents = Math.round(remainingPayable * 100);
+  const base = Math.floor(cents / months);
   return Array.from({ length: months }, (_, i) => {
-    const d = new Date(firstDueDate);
-    d.setMonth(d.getMonth() + i);
-    return { no: i + 1, date: d, emi: f2(monthlyEmi) };
+    return {
+      no: i + 1,
+      date: addMonths(firstDueDate, i),
+      // The last installment absorbs the rounding remainder.
+      emi: (i === months - 1 ? cents - base * (months - 1) : base) / 100,
+    };
   });
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
+// Same ink-on-border stepper the checkout wizard uses, so a multi-step flow
+// reads the same way everywhere on the site.
 function StepBar({ current }) {
   return (
     <div className="flex items-center justify-center">
@@ -162,20 +194,21 @@ function StepBar({ current }) {
         return (
           <div key={s.id} className="flex items-center">
             <div className="flex flex-col items-center gap-1">
-              <div className={`relative flex h-9 w-9 items-center justify-center rounded-full border-2 transition-all duration-300 ${
-                done   ? "border-emerald-500 bg-emerald-500 text-white"
-                : active ? "border-blue-600 bg-blue-600 text-white shadow-md shadow-blue-200 dark:shadow-blue-900/40"
-                         : "border-slate-200 bg-white text-slate-400 dark:border-slate-700 dark:bg-slate-800"
+              <div className={`flex size-9 items-center justify-center rounded-full transition-colors ${
+                done
+                  ? "bg-foreground text-background"
+                  : active
+                    ? "border border-foreground text-foreground"
+                    : "border border-border text-muted-foreground"
               }`}>
-                {done ? <CheckCircle2 className="h-4 w-4" /> : <Icon className="h-3.5 w-3.5" />}
-                {active && <span className="absolute -inset-1.5 animate-ping rounded-full bg-blue-400 opacity-20" />}
+                {done ? <CheckCircle2 className="size-4" /> : <Icon className="size-4" />}
               </div>
-              <span className={`hidden text-[10px] font-semibold sm:block ${
-                active ? "text-blue-600 dark:text-blue-400" : done ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400"
+              <span className={`hidden text-xs sm:block ${
+                active ? "font-medium text-foreground" : "text-muted-foreground"
               }`}>{s.label}</span>
             </div>
             {idx < STEPS.length - 1 && (
-              <div className={`mx-1 h-px w-5 transition-all duration-500 sm:w-9 ${current > s.id ? "bg-emerald-400" : "bg-slate-200 dark:bg-slate-700"}`} />
+              <div className={`mx-1 h-px w-5 transition-colors sm:w-9 ${current > s.id ? "bg-foreground" : "bg-border"}`} />
             )}
           </div>
         );
@@ -184,33 +217,36 @@ function StepBar({ current }) {
   );
 }
 
-function SectionCard({ icon: Icon, iconCls, title, sub, children }) {
+// iconCls is still accepted so call sites need no change, but every call now
+// passes a neutral class — the icon takes the quiet text role, not its own
+// colour.
+function SectionCard({ icon: Icon, title, sub, children }) {
   return (
-    <div className="overflow-hidden rounded-2xl border bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-      <div className="flex items-center gap-3 border-b bg-slate-50/80 px-6 py-4 dark:border-slate-700 dark:bg-slate-800/60">
-        <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${iconCls}`}>
-          <Icon className="h-4 w-4" />
-        </div>
+    <div className="overflow-hidden rounded-xl border border-border">
+      <div className="flex items-center gap-3 border-b border-border px-5 py-4">
+        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div>
-          <p className="text-sm font-bold">{title}</p>
-          {sub && <p className="text-xs text-slate-500 dark:text-slate-400">{sub}</p>}
+          <p className="text-[15px] font-medium">{title}</p>
+          {sub && <p className="text-sm text-muted-foreground">{sub}</p>}
         </div>
       </div>
-      <div className="p-6">{children}</div>
+      <div className="p-5 sm:p-6">{children}</div>
     </div>
   );
 }
 
-function MetricTile({ label, value, sub, cls, icon: Icon }) {
+// A stat is a label and a figure: no per-tile colour, no icon fighting for
+// attention. cls is still accepted so call sites need no change.
+function MetricTile({ label, value, sub, icon: Icon }) {
   return (
-    <div className={`rounded-xl border p-3.5 ${cls}`}>
+    <div className="rounded-md border border-border p-3.5">
       <div className="flex items-start justify-between gap-1">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-widest opacity-60">{label}</p>
-          <p className="mt-0.5 text-lg font-black leading-none">{value}</p>
-          {sub && <p className="mt-1 text-[10px] opacity-55">{sub}</p>}
+          <p className="text-xs text-muted-foreground">{label}</p>
+          <p className="mt-0.5 text-lg font-medium leading-none tabular-nums">{value}</p>
+          {sub && <p className="mt-1 text-xs text-muted-foreground">{sub}</p>}
         </div>
-        {Icon && <Icon className="mt-0.5 h-4 w-4 flex-shrink-0 opacity-35" />}
+        {Icon && <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
       </div>
     </div>
   );
@@ -218,22 +254,22 @@ function MetricTile({ label, value, sub, cls, icon: Icon }) {
 
 function ScheduleTable({ rows }) {
   return (
-    <div className="overflow-hidden rounded-xl border">
+    <div className="overflow-hidden rounded-md border border-border">
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
-            <tr className="border-b bg-slate-50 dark:bg-slate-800/60">
-              {["#", "Due Date", "EMI"].map((h) => (
-                <th key={h} className="px-3 py-2.5 text-left font-semibold text-slate-500 whitespace-nowrap">{h}</th>
+            <tr className="border-b border-border">
+              {["#", "Due date", "EMI"].map((h) => (
+                <th key={h} className="whitespace-nowrap px-3 py-2.5 text-left font-medium text-muted-foreground">{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
-              <tr key={r.no} className={`border-b last:border-0 ${i % 2 === 0 ? "bg-white dark:bg-slate-900" : "bg-slate-50/60 dark:bg-slate-800/30"}`}>
-                <td className="px-3 py-2.5 font-semibold text-slate-400">{r.no}</td>
-                <td className="px-3 py-2.5 font-medium whitespace-nowrap">{r.date.toLocaleDateString("en-BD", { day: "2-digit", month: "short", year: "numeric" })}</td>
-                <td className="px-3 py-2.5 font-bold text-blue-600 dark:text-blue-400">{fmt(Math.round(r.emi))}</td>
+            {rows.map((r) => (
+              <tr key={r.no} className="border-b border-border last:border-0">
+                <td className="px-3 py-2.5 tabular-nums text-muted-foreground">{r.no}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{r.date.toLocaleDateString("en-BD", { day: "2-digit", month: "short", year: "numeric" })}</td>
+                <td className="px-3 py-2.5 font-medium tabular-nums">{fmt(Math.round(r.emi))}</td>
               </tr>
             ))}
           </tbody>
@@ -252,14 +288,6 @@ function DocSlot({ slot, uploaded, onUpload, onRemove }) {
   const [pct,  setPct]  = useState(0);
   const Icon = slot.icon;
   const done = !!uploaded?.url;
-
-  const COLORS = {
-    blue:   { border: "border-blue-200 dark:border-blue-800",    head: "bg-blue-50 dark:bg-blue-950/30",    text: "text-blue-600 dark:text-blue-400",    icon: "bg-blue-100 dark:bg-blue-900/40"    },
-    indigo: { border: "border-indigo-200 dark:border-indigo-800",head: "bg-indigo-50 dark:bg-indigo-950/30",text: "text-indigo-600 dark:text-indigo-400",icon: "bg-indigo-100 dark:bg-indigo-900/40" },
-    violet: { border: "border-violet-200 dark:border-violet-800",head: "bg-violet-50 dark:bg-violet-950/30",text: "text-violet-600 dark:text-violet-400",icon: "bg-violet-100 dark:bg-violet-900/40" },
-    rose:   { border: "border-rose-200 dark:border-rose-800",    head: "bg-rose-50 dark:bg-rose-950/30",    text: "text-rose-600 dark:text-rose-400",    icon: "bg-rose-100 dark:bg-rose-900/40"    },
-  };
-  const c = COLORS[slot.color] || COLORS.blue;
 
   const pick = async (e) => {
     const file = e.target.files?.[0];
@@ -285,71 +313,69 @@ function DocSlot({ slot, uploaded, onUpload, onRemove }) {
   };
 
   return (
-    <div className={`overflow-hidden rounded-2xl border-2 transition-all duration-200 ${done ? "border-emerald-400 dark:border-emerald-600" : `${c.border} border-dashed`}`}>
+    <div className={`overflow-hidden rounded-xl border transition-colors ${done ? "border-foreground/30" : "border-dashed border-border"}`}>
       <input ref={inputRef} type="file" accept="image/jpeg,image/jpg,image/png" className="hidden" onChange={pick} disabled={busy} />
 
       {/* Header */}
-      <div className={`flex items-center justify-between px-4 py-3 ${done ? "bg-emerald-50 dark:bg-emerald-950/20" : c.head}`}>
+      <div className={`flex items-center justify-between border-b px-4 py-3 ${done ? "border-border bg-muted" : "border-border"}`}>
         <div className="flex items-center gap-2">
-          <div className={`flex h-6 w-6 items-center justify-center rounded-md ${done ? "bg-emerald-100 dark:bg-emerald-900/40" : c.icon}`}>
-            <Icon className={`h-3.5 w-3.5 ${done ? "text-emerald-600 dark:text-emerald-400" : c.text}`} />
-          </div>
-          <span className={`text-[11px] font-bold ${done ? "text-emerald-700 dark:text-emerald-300" : "text-slate-700 dark:text-slate-300"}`}>{slot.label}</span>
+          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="text-[13px] font-medium">{slot.label}</span>
         </div>
         {done && (
-          <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-            <CheckCheck className="h-3 w-3" />Done
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <CheckCheck className="size-3.5" />Done
           </span>
         )}
       </div>
 
       {/* Body */}
-      <div className="bg-white p-3 space-y-2.5 dark:bg-slate-900">
+      <div className="space-y-2.5 p-3">
         {done && uploaded?.preview ? (
           <div className="relative">
-            <div className="relative h-32 w-full overflow-hidden rounded-xl border bg-slate-100 dark:bg-slate-800">
-              <Image src={uploaded.preview} alt={slot.label} fill className="object-cover" />
+            <div className="relative h-32 w-full overflow-hidden rounded-md border border-border bg-muted">
+              <Image src={uploaded.preview} alt={slot.label} fill className="object-contain p-2" sizes="160px" unoptimized />
             </div>
             <button type="button"
               onClick={() => { setErr(""); setPct(0); onRemove(slot.key); }}
-              className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-500 text-white shadow hover:bg-red-600 transition-colors">
-              <X className="h-3.5 w-3.5" />
+              aria-label={`Remove ${slot.label}`}
+              className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full border border-border bg-background/90 text-muted-foreground transition-colors hover:text-destructive">
+              <X className="size-3.5" />
             </button>
           </div>
         ) : (
           <div onClick={() => !busy && inputRef.current?.click()}
-            className={`flex h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border bg-slate-50 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:bg-slate-800 ${busy ? "cursor-wait opacity-60" : ""}`}>
+            className={`flex h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border transition-colors hover:bg-muted/50 ${busy ? "cursor-wait opacity-60" : ""}`}>
             {busy
-              ? <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
-              : <><Upload className={`h-5 w-5 ${c.text}`} /><p className="text-xs font-semibold text-slate-400">Click to upload</p></>}
+              ? <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              : <><Upload className="size-4 text-muted-foreground" /><p className="text-xs text-muted-foreground">Click to upload</p></>}
           </div>
         )}
 
         {busy && (
           <div className="space-y-1">
             <Progress value={pct} className="h-1.5" />
-            <p className="text-center text-[10px] text-slate-400">Uploading {pct}%…</p>
+            <p className="text-center text-xs tabular-nums text-muted-foreground">Uploading {pct}%</p>
           </div>
         )}
 
-        <p className="text-[10px] leading-relaxed text-slate-400">{slot.hint}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{slot.hint}</p>
 
-        <div className="flex flex-wrap gap-1">
-          {["JPG / PNG", "Max 1 MB"].map((t) => (
-            <span key={t} className="rounded-full border bg-slate-50 px-2 py-0.5 text-[9px] font-semibold text-slate-400 dark:border-slate-700 dark:bg-slate-800">{t}</span>
-          ))}
+        <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+          <span>JPG or PNG</span>
+          <span>Max 1 MB</span>
         </div>
 
         {err && (
-          <div className="flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 dark:border-red-800 dark:bg-red-950/30">
-            <AlertCircle className="mt-0.5 h-3 w-3 flex-shrink-0 text-red-500" />
-            <p className="text-[11px] text-red-600 dark:text-red-400">{err}</p>
+          <div className="flex items-start gap-1.5 rounded-md border border-border px-2.5 py-2">
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+            <p className="text-xs text-destructive">{err}</p>
           </div>
         )}
 
-        <Button type="button" variant="outline" size="sm" className="w-full h-7 text-xs"
+        <Button type="button" variant="outline" size="sm" className="h-8 w-full text-xs"
           onClick={() => inputRef.current?.click()} disabled={busy}>
-          <Upload className="mr-1.5 h-3 w-3" />{done ? "Re-upload" : "Select Photo"}
+          <Upload className="mr-1.5 size-3.5" />{done ? "Re-upload" : "Select photo"}
         </Button>
       </div>
     </div>
@@ -373,10 +399,20 @@ export default function ApplyLoanPage() {
   const [product,       setProduct]       = useState(null);
   const [productBusy,   setProductBusy]   = useState(true);
   const [settingsReady, setSettingsReady] = useState(false);
-  const [sysSettings,   setSysSettings]   = useState({ firstEmiDelayDays: 30, gracePeriodDays: 3, lateFee: 100 });
+  const [sysSettings,   setSysSettings]   = useState({ firstEmiDelayDays: 30, gracePeriodDays: 3, lateFee: 100, minDownPaymentPct: 0, downPaymentWindowHours: 48 });
+  const [planRates,     setPlanRates]     = useState(LOAN_PLAN_RATES);
+  const LOAN_PLANS = useMemo(() => buildPlans(planRates), [planRates]);
+
+  // ── Step 1: Variant (only for products that have sizes / colours) ──
+  const [selectedSize,  setSelectedSize]  = useState("");
+  const [selectedColor, setSelectedColor] = useState("");
+  const sizeOptions  = useMemo(() => parseOptions(product?.availableSizes), [product]);
+  const colorOptions = useMemo(() => parseOptions(product?.availableColors), [product]);
 
   // ── Step 2: Loan configurator ──
-  const [selectedPlan, setSelectedPlan] = useState(LOAN_PLANS[0]); // default 3M
+  const [selectedMonths, setSelectedMonths] = useState(null);
+  const selectedPlan = LOAN_PLANS.find((p) => p.months === selectedMonths) || LOAN_PLANS[0];
+  const setSelectedPlan = (p) => setSelectedMonths(p?.months ?? null);
   const [downPayment,  setDownPayment]  = useState("");             // free amount
   const [showSchedule, setShowSchedule] = useState(false);
 
@@ -399,6 +435,7 @@ export default function ApplyLoanPage() {
   // ── Derived ──
   const price      = product ? Number(product.price || 0) : 0;
   const dp         = parseFloat(downPayment) || 0;
+  const minDown    = Math.max(1, Math.ceil((price * (sysSettings.minDownPaymentPct || 0)) / 100));
   const loanAmount = Math.max(0, f2(price - dp));
   const plan       = selectedPlan;
   const loanCalc = useMemo(
@@ -422,21 +459,25 @@ export default function ApplyLoanPage() {
   }, [sysSettings.firstEmiDelayDays]);
 
   const schedule = useMemo(
-    () => remainingPayable > 0 ? buildSchedule(emi, plan.months, firstDueDate) : [],
-    [remainingPayable, emi, plan.months, firstDueDate]
+    () => remainingPayable > 0 ? buildSchedule(remainingPayable, plan.months, firstDueDate) : [],
+    [remainingPayable, plan.months, firstDueDate]
   );
 
   // ── Effects ──
   useEffect(() => {
     fetch("/api/loans/settings").then((r) => r.json()).then((d) => {
-      if (d?.settings) setSysSettings({ firstEmiDelayDays: d.settings.firstEmiDelayDays, gracePeriodDays: d.settings.gracePeriodDays, lateFee: d.settings.lateFee });
+      if (d?.settings) setSysSettings({ firstEmiDelayDays: d.settings.firstEmiDelayDays, gracePeriodDays: d.settings.gracePeriodDays, lateFee: d.settings.lateFee, minDownPaymentPct: Number(d.settings.minDownPaymentPct) || 0, downPaymentWindowHours: Number(d.settings.downPaymentWindowHours) || 48 });
+      if (d?.planRates && Object.keys(d.planRates).length) setPlanRates(d.planRates);
     }).catch(() => {}).finally(() => setSettingsReady(true));
   }, []);
 
   useEffect(() => {
-    if (!settingsReady || !slug) return;
+    if (!settingsReady) return;
+    // Opened without a product (e.g. from a menu link): stop loading and show
+    // the "choose a product" message instead of spinning forever.
+    if (!slug) { setProductBusy(false); return; }
     setProductBusy(true);
-    fetch(`/api/admin/product/slug/${slug}`)
+    fetch(`/api/admin/product/slug/${encodeURIComponent(slug)}`)
       .then((r) => r.json())
       .then((d) => { if (d?.product) setProduct(d.product); else setError(d?.message || "Product not found."); })
       .catch(() => setError("Failed to load product."))
@@ -452,9 +493,12 @@ export default function ApplyLoanPage() {
     if (step === 1) {
       if (!product) return setError("Product not loaded."), false;
       if (Number(product.stockAmount || 0) <= 0) return setError("This product is out of stock."), false;
+      if (sizeOptions.length && !selectedSize) return setError("Please select a size."), false;
+      if (colorOptions.length && !selectedColor) return setError("Please select a colour."), false;
     }
     if (step === 2) {
       if (!downPayment || dp <= 0) return setError("Please enter your down payment amount."), false;
+      if (dp < minDown) return setError(`Minimum down payment is ${fmt(minDown)} (${sysSettings.minDownPaymentPct}% of the price).`), false;
       if (dp >= price) return setError("Down payment must be less than the product price."), false;
       if (loanAmount <= 0) return setError("Loan amount must be greater than zero."), false;
     }
@@ -475,7 +519,7 @@ export default function ApplyLoanPage() {
       if (missing.length) return setError(`Please upload: ${missing.join(", ")}.`), false;
     }
     return true;
-  }, [step, product, dp, price, loanAmount, downPayment, applicantName, applicantAddress, nidNumber, monthlyIncome, jobType, nomineeName, nomineeRelation, nomineePhone, nomineeAddress, docs]);
+  }, [sizeOptions, selectedSize, colorOptions, selectedColor, step, product, dp, minDown, sysSettings.minDownPaymentPct, price, loanAmount, downPayment, applicantName, applicantAddress, nidNumber, monthlyIncome, jobType, nomineeName, nomineeRelation, nomineePhone, nomineeAddress, docs]);
 
   const next = () => { if (validate()) setStep((s) => s + 1); };
   const prev = () => { setError(""); setStep((s) => s - 1); };
@@ -489,6 +533,8 @@ export default function ApplyLoanPage() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           productId: product.id,
+          ...(sizeOptions.length && { selectedSize }),
+          ...(colorOptions.length && { selectedColor }),
           downPayment: dp,
           tenureMonths: plan.months,
           nidNumber: nidNumber.trim(),
@@ -528,24 +574,24 @@ export default function ApplyLoanPage() {
         totalInterest: calc.interestAmount,
       };
     });
-  }, [price, dp]);
+  }, [price, dp, LOAN_PLANS]);
 
   // ─────────────────────────────────────────────────────────────────────────
   // SUCCESS SCREEN
   // ─────────────────────────────────────────────────────────────────────────
 
   if (success && submitted) return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-emerald-50 via-white to-teal-50 p-4 dark:from-slate-950 dark:via-slate-900 dark:to-emerald-950/20">
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-        <div className={`bg-gradient-to-br ${selectedPlan.headerCls} px-8 py-10 text-center text-white`}>
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white/20 backdrop-blur-sm">
-            <BadgeCheck className="h-9 w-9 text-white" />
+    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="w-full max-w-md overflow-hidden rounded-xl border border-border">
+        <div className="bg-primary px-8 py-10 text-center text-primary-foreground">
+          <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-primary-foreground/15">
+            <BadgeCheck className="size-6" />
           </div>
-          <h2 className="text-2xl font-black">Application Submitted!</h2>
-          <p className="mt-1.5 text-sm opacity-80">We'll review and contact you within 24–48 hours.</p>
+          <h2 className="text-xl font-medium">Application submitted</h2>
+          <p className="mt-1.5 text-sm text-primary-foreground/80">We will review it and contact you within 24 to 48 hours</p>
         </div>
         <div className="space-y-4 p-6">
-          <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/60 space-y-2 text-sm">
+          <div className="rounded-md bg-muted p-4 space-y-2 text-sm">
             {[
               ["Application ID",  `#${submitted.id?.slice(-8).toUpperCase()}`],
               ["Product",          submitted.productName],
@@ -558,22 +604,22 @@ export default function ApplyLoanPage() {
               ["Status",           "Pending Review"],
             ].map(([k, v]) => (
               <div key={k} className="flex items-center justify-between border-b pb-1.5 last:border-0 last:pb-0">
-                <span className="text-slate-500 dark:text-slate-400">{k}</span>
-                <span className="max-w-[55%] truncate text-right font-semibold">{v}</span>
+                <span className="text-muted-foreground">{k}</span>
+                <span className="max-w-[55%] truncate text-right font-medium tabular-nums">{v}</span>
               </div>
             ))}
           </div>
-          <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 dark:border-amber-800 dark:bg-amber-950/30">
-            <Clock className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
-            <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-              Upon approval, your down payment of <strong>{fmt(submitted.downPayment)}</strong> must be paid within <strong>48 hours</strong> to activate the loan.
+          <div className="flex items-start gap-2.5 rounded-md border border-border p-3.5">
+            <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Upon approval, your down payment of <strong>{fmt(submitted.downPayment)}</strong> must be paid within <strong>{sysSettings.downPaymentWindowHours} hours</strong> to activate the loan.
             </p>
           </div>
           <div className="flex flex-col gap-2">
-            <Button asChild className={`w-full bg-gradient-to-r ${selectedPlan.headerCls} text-white border-0`}>
-              <Link href="/dashboard/loans">View My Applications</Link>
+            <Button asChild className="w-full">
+              <Link href={`/loans/details/${submitted.id}`}>View application</Link>
             </Button>
-            <Button variant="outline" asChild className="w-full"><Link href="/">Back to Home</Link></Button>
+            <Button variant="outline" asChild className="w-full"><Link href="/">Back to home</Link></Button>
           </div>
         </div>
       </div>
@@ -586,30 +632,27 @@ export default function ApplyLoanPage() {
 
   return (
     <TooltipProvider>
-      <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/20 to-indigo-50/10 px-4 py-8 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
+      <div className="min-h-screen bg-background px-4 py-8">
         <div className="mx-auto max-w-2xl space-y-6">
 
           {/* Header */}
           <div className="space-y-2 text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-600 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400">
-              <CreditCard className="h-3 w-3" />EMI Loan Application
-            </div>
-            <h1 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Buy Now, Pay Later</h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">Choose 3 or 6 months · Any down payment · Quick approval</p>
+            <h1 className="text-2xl font-medium tracking-[-0.01em] sm:text-[28px]">Buy now, pay later</h1>
+            <p className="text-sm text-muted-foreground">Choose {LOAN_PLANS.map((p) => p.months).join(" or ")} months, a flexible down payment, and quick approval</p>
           </div>
 
           <StepBar current={step} />
 
           {/* Progress bar */}
-          <div className="h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-            <div className="h-full rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-500" style={{ width: `${(step / STEPS.length) * 100}%` }} />
+          <div className="h-1 overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-foreground transition-[width] duration-300" style={{ width: `${(step / STEPS.length) * 100}%` }} />
           </div>
 
           {/* Error */}
           {error && (
-            <Alert variant="destructive" className="border-red-200 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription className="font-medium">{error}</AlertDescription>
+            <Alert variant="destructive">
+              <AlertCircle className="size-4" />
+              <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
 
@@ -617,60 +660,84 @@ export default function ApplyLoanPage() {
               STEP 1 — PRODUCT REVIEW
           ══════════════════════════════════════════════════════════════ */}
           {step === 1 && (
-            <SectionCard icon={Package} iconCls="bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400" title="Selected Product" sub="Review the product you're financing">
+            <SectionCard icon={Package} title="Selected product" sub="Review the product you are financing">
               {initBusy ? (
                 <div className="flex flex-col items-center justify-center gap-3 py-14">
-                  <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
-                  <p className="text-sm text-slate-400">Loading product…</p>
+                  <Loader2 className="size-5 animate-spin text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">Loading product</p>
                 </div>
               ) : !product ? (
                 <div className="space-y-3">
-                  <Alert variant="destructive"><AlertCircle className="h-4 w-4" /><AlertDescription>Product not found. Please apply from the product page.</AlertDescription></Alert>
-                  <Button variant="outline" asChild className="w-full"><Link href="/">Browse Products</Link></Button>
+                  <Alert variant="destructive"><AlertCircle className="size-4" /><AlertDescription>{slug ? "Product not found, please apply from the product page" : "Choose a product first — open any product and tap Buy with EMI"}</AlertDescription></Alert>
+                  <Button variant="outline" asChild className="w-full"><Link href="/allproducts">Browse products</Link></Button>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Product card */}
-                  <div className="flex items-start gap-4 rounded-xl border bg-gradient-to-br from-slate-50 to-blue-50/30 p-4 dark:border-slate-700 dark:from-slate-800/40 dark:to-slate-800/20">
+                  {/* Product card: the photo is the one rich thing here. */}
+                  <div className="flex items-start gap-4 rounded-md border border-border p-4">
                     {product.mainImage && (
-                      <div className="relative h-24 w-24 flex-shrink-0 overflow-hidden rounded-xl border shadow-sm">
-                        <Image src={product.mainImage} alt={product.name} fill className="object-cover" />
+                      <div className="relative size-20 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
+                        <Image src={product.mainImage} alt={product.name} fill className="object-contain p-1.5" sizes="80px" />
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 font-bold leading-snug">{product.name}</p>
-                      {product.category?.name && <Badge variant="secondary" className="mt-1.5 text-[10px]">{product.category.name}</Badge>}
-                      <p className="mt-2 text-3xl font-black text-blue-600 dark:text-blue-400">{fmt(price)}</p>
-                      {Number(product.stockAmount || 0) <= 0 && <p className="mt-1 text-xs font-semibold text-red-500">⚠ Out of stock</p>}
+                      <p className="line-clamp-2 text-[15px] font-medium leading-snug">{product.name}</p>
+                      {product.category?.name && <Badge variant="secondary" className="mt-1.5 text-xs font-normal">{product.category.name}</Badge>}
+                      <p className="mt-2 text-2xl font-medium tabular-nums">{fmt(price)}</p>
+                      {Number(product.stockAmount || 0) <= 0 && <p className="mt-1 text-sm text-destructive">Sold out</p>}
                     </div>
                   </div>
 
-                  {/* Plan overview cards */}
-                  <div className="grid grid-cols-2 gap-3">
+                  {/* Variant: needed so we deliver the right size / colour */}
+                  {(sizeOptions.length > 0 || colorOptions.length > 0) && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {sizeOptions.length > 0 && (
+                        <div className="space-y-1.5">
+                          <Label>Size <span className="text-muted-foreground">*</span></Label>
+                          <Select value={selectedSize} onValueChange={setSelectedSize}>
+                            <SelectTrigger><SelectValue placeholder="Select size" /></SelectTrigger>
+                            <SelectContent>
+                              {sizeOptions.map((size) => <SelectItem key={size} value={size}>{size}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                      {colorOptions.length > 0 && (
+                        <div className="space-y-1.5">
+                          <Label>Colour <span className="text-muted-foreground">*</span></Label>
+                          <Select value={selectedColor} onValueChange={setSelectedColor}>
+                            <SelectTrigger><SelectValue placeholder="Select colour" /></SelectTrigger>
+                            <SelectContent>
+                              {colorOptions.map((color) => <SelectItem key={color} value={color}>{color}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Plan overview: both plans share one quiet card, so only
+                      the numbers tell them apart. */}
+                  <div className="grid grid-cols-2 divide-x divide-border overflow-hidden rounded-md border border-border">
                     {LOAN_PLANS.map((p) => {
                       const Icon = p.icon;
                       return (
-                        <div key={p.months} className={`rounded-xl border-2 p-4 ${p.accent} bg-white dark:bg-slate-900`}>
-                          <div className="flex items-center gap-2 mb-3">
-                            <div className={`flex h-7 w-7 items-center justify-center rounded-lg ${p.bgCls}`}>
-                              <Icon className={`h-3.5 w-3.5 ${p.textCls}`} />
-                            </div>
-                            <span className="text-sm font-bold">{p.label}</span>
+                        <div key={p.months} className="p-4">
+                          <div className="mb-3 flex items-center gap-2">
+                            <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <span className="text-sm font-medium">{p.label}</span>
                           </div>
-                          <p className={`text-2xl font-black ${p.textCls}`}>{p.annualRate}%</p>
-                          <p className="text-xs text-slate-500 mt-0.5">flat interest</p>
-                          <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${p.badgeCls}`}>{p.badge}</span>
+                          <p className="text-2xl font-medium tabular-nums">{p.annualRate}%</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">flat interest</p>
+                          <span className="mt-2 inline-block text-xs text-muted-foreground">{p.badge}</span>
                         </div>
                       );
                     })}
                   </div>
 
-                  <div className="flex items-start gap-2.5 rounded-xl border border-blue-100 bg-blue-50 p-3.5 dark:border-blue-900/40 dark:bg-blue-950/20">
-                    <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-blue-500" />
-                    <p className="text-xs leading-relaxed text-blue-700 dark:text-blue-300">
-                      Pay any amount as down payment — no minimum required. You'll upload NID photos and a nominee photo in step 4.
-                    </p>
-                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Choose your down payment in the next step. You will upload NID photos and a nominee photo in step 4.
+                  </p>
                 </div>
               )}
             </SectionCard>
@@ -682,17 +749,18 @@ export default function ApplyLoanPage() {
           {step === 2 && product && (
             <div className="space-y-4">
               {/* Product mini-bar */}
-              <div className="flex items-center gap-3 rounded-xl border bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-                {product.mainImage && <div className="relative h-11 w-11 flex-shrink-0 overflow-hidden rounded-lg border"><Image src={product.mainImage} alt="" fill className="object-cover" /></div>}
-                <div className="flex-1 min-w-0">
-                  <p className="truncate text-sm font-semibold">{product.name}</p>
-                  <p className="text-xs text-slate-500">Price: <span className="font-bold text-blue-600 dark:text-blue-400">{fmt(price)}</span></p>
+              <div className="flex items-center gap-3 rounded-md border border-border p-3">
+                {product.mainImage && <div className="relative size-11 shrink-0 overflow-hidden rounded-md border border-border bg-muted"><Image src={product.mainImage} alt="" fill className="object-contain p-1" sizes="44px" /></div>}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{product.name}</p>
+                  <p className="text-xs text-muted-foreground">Price <span className="font-medium tabular-nums text-foreground">{fmt(price)}</span></p>
                 </div>
               </div>
 
-              {/* Plan selector */}
+              {/* Plan selector: the selected card is a surface step, not a
+                  different hue per plan. */}
               <div>
-                <p className="mb-3 text-xs font-bold uppercase tracking-widest text-slate-400">Choose Your Plan</p>
+                <p className="mb-3 text-[13px] font-medium">Choose your plan</p>
                 <div className="grid grid-cols-2 gap-3">
                   {LOAN_PLANS.map((p) => {
                     const Icon = p.icon;
@@ -700,43 +768,41 @@ export default function ApplyLoanPage() {
                     const previewEmi = loanAmount > 0 ? calcFlatLoan(price, dp, p.annualRate, p.months).monthlyEmi : 0;
                     return (
                       <button key={p.months} type="button" onClick={() => setSelectedPlan(p)}
-                        className={`relative overflow-hidden rounded-2xl border-2 p-4 text-left transition-all duration-200 ${
-                          sel ? `${p.accent} ring-2 ${p.ringCls} ring-offset-2 shadow-lg` : "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 hover:border-slate-300"
+                        className={`relative rounded-md border p-4 text-left transition-colors ${
+                          sel ? "border-foreground/40 bg-muted" : "border-border hover:bg-muted/50"
                         }`}>
                         {sel && (
-                          <div className={`absolute right-0 top-0 px-2 py-1 text-[9px] font-black text-white bg-gradient-to-r ${p.headerCls}`}>
-                            SELECTED
+                          <div className="absolute right-3 top-3 flex items-center gap-1 text-xs text-muted-foreground">
+                            <CheckCircle2 className="size-3.5" />Selected
                           </div>
                         )}
-                        <div className="flex items-center gap-2 mb-3">
-                          <div className={`flex h-8 w-8 items-center justify-center rounded-xl ${p.bgCls}`}>
-                            <Icon className={`h-4 w-4 ${p.textCls}`} />
-                          </div>
+                        <div className="mb-3 flex items-center gap-2">
+                          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                           <div>
-                            <p className="text-sm font-black">{p.label}</p>
-                            <span className={`text-[10px] font-bold ${p.badgeCls} rounded-full px-1.5 py-0.5`}>{p.badge}</span>
+                            <p className="text-sm font-medium">{p.label}</p>
+                            <span className="text-xs text-muted-foreground">{p.badge}</span>
                           </div>
                         </div>
                         <div className="space-y-1.5">
                           <div className="flex justify-between text-xs">
-                            <span className="text-slate-500">Interest rate</span>
-                            <span className={`font-bold ${p.textCls}`}>{p.annualRate}% Flat</span>
+                            <span className="text-muted-foreground">Interest rate</span>
+                            <span className="font-medium tabular-nums">{p.annualRate}% flat</span>
                           </div>
                           {loanAmount > 0 && (
                             <div className="flex justify-between text-xs">
-                              <span className="text-slate-500">Monthly EMI</span>
-                              <span className={`font-black ${p.textCls}`}>{fmt(Math.round(previewEmi))}</span>
+                              <span className="text-muted-foreground">Monthly EMI</span>
+                              <span className="font-medium tabular-nums">{fmt(Math.round(previewEmi))}</span>
                             </div>
                           )}
                           <div className="flex justify-between text-xs">
-                            <span className="text-slate-500">Duration</span>
-                            <span className="font-semibold">{p.months} months</span>
+                            <span className="text-muted-foreground">Duration</span>
+                            <span className="tabular-nums">{p.months} months</span>
                           </div>
                         </div>
                         <ul className="mt-3 space-y-1">
                           {p.pros.map((pro) => (
-                            <li key={pro} className="flex items-start gap-1.5 text-[10px] text-slate-500">
-                              <CheckCircle2 className={`mt-0.5 h-3 w-3 flex-shrink-0 ${p.textCls}`} />
+                            <li key={pro} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                              <CheckCircle2 className="mt-0.5 size-3 shrink-0" />
                               {pro}
                             </li>
                           ))}
@@ -748,45 +814,46 @@ export default function ApplyLoanPage() {
               </div>
 
               {/* Down payment — free input */}
-              <SectionCard icon={Banknote} iconCls="bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400" title="Down Payment" sub="Pay any amount — no minimum required">
+              <SectionCard icon={Banknote} title="Down payment" sub={sysSettings.minDownPaymentPct > 0 ? `Minimum ${sysSettings.minDownPaymentPct}% of the price` : "Choose how much to pay upfront"}>
                 <div className="space-y-5">
                   <div className="space-y-3">
                     <div className="flex items-end justify-between gap-3">
                       <div>
-                        <Label className="text-sm font-bold">Enter Down Payment</Label>
-                        <p className="mt-0.5 text-xs text-slate-400">Any amount from ৳1 to {fmt(price - 1)}</p>
+                        <Label className="text-sm font-medium">Enter down payment</Label>
+                        <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">From {fmt(minDown)} to {fmt(price - 1)}</p>
                       </div>
                       <div className="text-right">
-                        {dp > 0 && <p className="text-xs font-semibold text-slate-400">{dpPct.toFixed(1)}% of price</p>}
+                        {dp > 0 && <p className="text-xs tabular-nums text-muted-foreground">{dpPct.toFixed(1)}% of price</p>}
                       </div>
                     </div>
                     <div className="relative">
-                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-base font-black text-slate-400">৳</span>
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-base text-muted-foreground">৳</span>
                       <Input
                         type="number"
                         value={downPayment}
                         onChange={(e) => setDownPayment(e.target.value)}
-                        className="h-14 pl-8 text-xl font-black tracking-tight"
+                        className="h-14 pl-8 text-xl font-medium tabular-nums"
                         placeholder="0"
-                        min={1}
+                        min={minDown}
                         max={price - 1}
+                        aria-label="Down payment amount"
                       />
                     </div>
 
                     {/* Quick percentage buttons */}
                     <div className="space-y-1.5">
-                      <p className="text-[10px] font-semibold text-slate-400">Quick select</p>
+                      <p className="text-xs text-muted-foreground">Quick select</p>
                       <div className="flex flex-wrap gap-2">
-                        {[10, 20, 30, 50, 70].map((pct) => {
+                        {[10, 20, 30, 50, 70].filter((pct) => pct >= sysSettings.minDownPaymentPct).map((pct) => {
                           const amt = Math.round(price * pct / 100);
                           const active = dp === amt;
                           return (
                             <button key={pct} type="button"
                               onClick={() => setDownPayment(String(amt))}
-                              className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-all ${
+                              className={`rounded-md border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
                                 active
-                                  ? "border-blue-500 bg-blue-600 text-white shadow-sm"
-                                  : "border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                  ? "border-foreground bg-foreground text-background"
+                                  : "border-border hover:bg-muted"
                               }`}>
                               {pct}% <span className="opacity-70">({fmt(amt)})</span>
                             </button>
@@ -796,24 +863,18 @@ export default function ApplyLoanPage() {
                     </div>
                   </div>
 
-                  {/* Visual split bar */}
+                  {/* Visual split bar: the down payment share, in one neutral
+                      ramp — the number tells the story, not a gradient. */}
                   {dp > 0 && dp < price && (
                     <div className="space-y-1.5">
-                      <div className="flex h-5 overflow-hidden rounded-full shadow-inner">
+                      <div className="flex h-2 overflow-hidden rounded-full bg-muted">
                         <div
-                          className="flex items-center justify-center bg-gradient-to-r from-emerald-500 to-teal-500 text-[9px] font-black text-white transition-all duration-300"
-                          style={{ width: `${Math.min(100, dpPct)}%` }}>
-                          {dpPct >= 12 && `${dpPct.toFixed(0)}%`}
-                        </div>
-                        <div
-                          className="flex items-center justify-center bg-slate-200 text-[9px] font-bold text-slate-500 transition-all duration-300 dark:bg-slate-700 dark:text-slate-400"
-                          style={{ width: `${Math.max(0, 100 - dpPct)}%` }}>
-                          {(100 - dpPct) >= 12 && `${(100 - dpPct).toFixed(0)}%`}
-                        </div>
+                          className="h-full bg-foreground transition-[width] duration-300"
+                          style={{ width: `${Math.min(100, dpPct)}%` }} />
                       </div>
-                      <div className="flex justify-between text-[10px] font-bold">
-                        <span className="text-emerald-600 dark:text-emerald-400">Down: {fmt(dp)}</span>
-                        <span className="text-slate-500">Loan: {fmt(loanAmount)}</span>
+                      <div className="flex justify-between text-xs tabular-nums text-muted-foreground">
+                        <span>Down {fmt(dp)} · {dpPct.toFixed(0)}%</span>
+                        <span>Loan {fmt(loanAmount)}</span>
                       </div>
                     </div>
                   )}
@@ -823,18 +884,14 @@ export default function ApplyLoanPage() {
                     <>
                       <Separator />
                       <div className="space-y-3">
-                        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                          {plan.label} · {plan.annualRate}% Flat
+                        <p className="text-[13px] font-medium">
+                          {plan.label} · {plan.annualRate}% flat
                         </p>
                         <div className="grid grid-cols-2 gap-3">
-                          <MetricTile label="Monthly EMI" value={fmt(Math.round(emi))} sub={`for ${plan.months} months`} icon={CreditCard}
-                            cls={`${plan.bgCls} border ${plan.accent} ${plan.textCls}`} />
-                          <MetricTile label="Loan Amount" value={fmt(loanAmount)} sub="principal" icon={Banknote}
-                            cls="border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300" />
-                          <MetricTile label="Total Interest" value={fmt(Math.round(totalInterest))} sub="flat on product price" icon={TrendingUp}
-                            cls="border-amber-100 bg-amber-50 text-amber-700 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300" />
-                          <MetricTile label="Total Payable" value={fmt(Math.round(totalPayable))} sub="product + interest" icon={ReceiptText}
-                            cls="border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300" />
+                          <MetricTile label="Monthly EMI" value={fmt(Math.round(emi))} sub={`for ${plan.months} months`} icon={CreditCard} />
+                          <MetricTile label="Loan amount" value={fmt(loanAmount)} sub="principal" icon={Banknote} />
+                          <MetricTile label="Total interest" value={fmt(Math.round(totalInterest))} sub="flat on product price" icon={TrendingUp} />
+                          <MetricTile label="Total payable" value={fmt(Math.round(totalPayable))} sub="product + interest" icon={ReceiptText} />
                         </div>
                       </div>
 
@@ -843,16 +900,16 @@ export default function ApplyLoanPage() {
                         <>
                           <Separator />
                           <div>
-                            <p className="mb-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">Plan Comparison</p>
-                            <div className="overflow-hidden rounded-xl border">
+                            <p className="mb-2.5 text-[13px] font-medium">Plan comparison</p>
+                            <div className="overflow-hidden rounded-md border border-border">
                               <table className="w-full text-xs">
                                 <thead>
-                                  <tr className="border-b bg-slate-50 dark:bg-slate-800/60">
-                                    <th className="px-3 py-2.5 text-left font-semibold text-slate-500">Plan</th>
-                                    <th className="px-3 py-2.5 text-right font-semibold text-slate-500">Rate</th>
-                                    <th className="px-3 py-2.5 text-right font-semibold text-slate-500">Monthly EMI</th>
-                                    <th className="px-3 py-2.5 text-right font-semibold text-slate-500">Total Interest</th>
-                                    <th className="px-3 py-2.5 text-right font-semibold text-slate-500">Total Pay</th>
+                                  <tr className="border-b border-border">
+                                    <th className="px-3 py-2.5 text-left font-medium text-muted-foreground">Plan</th>
+                                    <th className="px-3 py-2.5 text-right font-medium text-muted-foreground">Rate</th>
+                                    <th className="px-3 py-2.5 text-right font-medium text-muted-foreground">Monthly EMI</th>
+                                    <th className="px-3 py-2.5 text-right font-medium text-muted-foreground">Total interest</th>
+                                    <th className="px-3 py-2.5 text-right font-medium text-muted-foreground">Total pay</th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -860,22 +917,22 @@ export default function ApplyLoanPage() {
                                     const sel = selectedPlan.months === p.months;
                                     return (
                                       <tr key={p.months} onClick={() => setSelectedPlan(LOAN_PLANS.find((x) => x.months === p.months))}
-                                        className={`border-b last:border-0 cursor-pointer transition-colors ${sel ? `${p.bgCls}` : "hover:bg-slate-50 dark:hover:bg-slate-800/40"}`}>
+                                        className={`cursor-pointer border-b border-border transition-colors last:border-0 ${sel ? "bg-muted" : "hover:bg-muted/50"}`}>
                                         <td className="px-3 py-2.5">
-                                          <span className={`font-bold ${p.textCls}`}>{p.shortLabel}</span>
-                                          {sel && <span className="ml-1.5 text-[9px] font-black text-white bg-gradient-to-r from-blue-500 to-indigo-500 px-1.5 py-0.5 rounded">SELECTED</span>}
+                                          <span className="font-medium">{p.shortLabel}</span>
+                                          {sel && <span className="ml-1.5 text-muted-foreground">· selected</span>}
                                         </td>
-                                        <td className={`px-3 py-2.5 text-right font-bold ${p.textCls}`}>{p.annualRate}%</td>
-                                        <td className={`px-3 py-2.5 text-right font-black ${p.textCls}`}>{fmt(Math.round(p.emi))}</td>
-                                        <td className="px-3 py-2.5 text-right text-amber-600 dark:text-amber-400">{fmt(Math.round(p.totalInterest))}</td>
-                                        <td className="px-3 py-2.5 text-right font-semibold">{fmt(Math.round(p.totalPayable))}</td>
+                                        <td className="px-3 py-2.5 text-right tabular-nums">{p.annualRate}%</td>
+                                        <td className="px-3 py-2.5 text-right font-medium tabular-nums">{fmt(Math.round(p.emi))}</td>
+                                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{fmt(Math.round(p.totalInterest))}</td>
+                                        <td className="px-3 py-2.5 text-right tabular-nums">{fmt(Math.round(p.totalPayable))}</td>
                                       </tr>
                                     );
                                   })}
                                 </tbody>
                               </table>
                             </div>
-                            <p className="mt-1.5 text-[10px] text-slate-400">Click a row to switch plan</p>
+                            <p className="mt-1.5 text-xs text-muted-foreground">Click a row to switch plan</p>
                           </div>
                         </>
                       )}
@@ -883,11 +940,11 @@ export default function ApplyLoanPage() {
                       {/* Repayment schedule toggle */}
                       <div>
                         <button type="button" onClick={() => setShowSchedule((v) => !v)}
-                          className="flex w-full items-center justify-between rounded-xl border bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300 dark:hover:bg-slate-800">
-                          <span className="flex items-center gap-2"><ReceiptText className="h-4 w-4 text-slate-400" />Repayment Schedule ({plan.months} installments)</span>
+                          className="flex w-full items-center justify-between rounded-md border border-border px-4 py-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted">
+                          <span className="flex items-center gap-2"><ReceiptText className="size-4 text-muted-foreground" />Repayment schedule ({plan.months} installments)</span>
                           {showSchedule
-                            ? <ChevronRight className="h-4 w-4 rotate-90 text-slate-400 transition-transform" />
-                            : <ChevronRight className="h-4 w-4 text-slate-400" />}
+                            ? <ChevronRight className="size-4 rotate-90 text-muted-foreground transition-transform" />
+                            : <ChevronRight className="size-4 text-muted-foreground" />}
                         </button>
                         {showSchedule && schedule.length > 0 && <div className="mt-3"><ScheduleTable rows={schedule} /></div>}
                       </div>
@@ -904,65 +961,65 @@ export default function ApplyLoanPage() {
           {step === 3 && (
             <div className="space-y-4">
               {/* Applicant */}
-              <SectionCard icon={User} iconCls="bg-violet-100 dark:bg-violet-900/40 text-violet-600 dark:text-violet-400" title="Applicant Information" sub="Your personal details for verification">
+              <SectionCard icon={User} title="Applicant information" sub="Your personal details for verification">
                 <div className="space-y-4">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Full Name (as on NID) <span className="text-red-500">*</span></Label>
+                    <Label className="text-xs text-muted-foreground">Full name (as on NID) <span className="text-muted-foreground">*</span></Label>
                     <Input value={applicantName} onChange={(e) => setApplicantName(e.target.value)} placeholder="e.g. Md. Jahirul Islam" className="font-medium" />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Current Address <span className="text-red-500">*</span></Label>
+                    <Label className="text-xs text-muted-foreground">Current address <span className="text-muted-foreground">*</span></Label>
                     <div className="relative">
-                      <MapPin className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                      <MapPin className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
                       <Textarea value={applicantAddress} onChange={(e) => setApplicantAddress(e.target.value)} placeholder="House, Road, Area, District" rows={2} className="resize-none pl-9 text-sm" />
                     </div>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">NID Number <span className="text-red-500">*</span></Label>
+                      <Label className="text-xs text-muted-foreground">NID number <span className="text-muted-foreground">*</span></Label>
                       <Input value={nidNumber} onChange={(e) => setNidNumber(e.target.value.replace(/\D/g, ""))} placeholder="10 or 17 digits" maxLength={17} className="font-mono tracking-widest" />
-                      <p className={`text-[10px] font-semibold ${nidNumber.length === 10 || nidNumber.length === 17 ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400"}`}>
-                        {nidNumber.length}/17{(nidNumber.length === 10 || nidNumber.length === 17) ? " ✓ valid" : ""}
+                      <p className="text-xs tabular-nums text-muted-foreground">
+                        {nidNumber.length}/17{(nidNumber.length === 10 || nidNumber.length === 17) ? " — valid" : ""}
                       </p>
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Monthly Income (৳) <span className="text-red-500">*</span></Label>
+                      <Label className="text-xs text-muted-foreground">Monthly income (৳) <span className="text-muted-foreground">*</span></Label>
                       <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">৳</span>
-                        <Input type="number" value={monthlyIncome} onChange={(e) => setMonthlyIncome(e.target.value)} className="pl-7 font-semibold" placeholder="e.g. 25000" min={0} />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">৳</span>
+                        <Input type="number" value={monthlyIncome} onChange={(e) => setMonthlyIncome(e.target.value)} className="pl-7 tabular-nums" placeholder="e.g. 25000" min={0} />
                       </div>
                       {emiRatio > 0 && (
-                        <p className={`text-[10px] font-semibold ${emiRatio > 0.5 ? "text-red-500" : emiRatio > 0.35 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
-                          EMI = {(emiRatio * 100).toFixed(0)}% of income — {emiRatio > 0.5 ? "Very High ⚠" : emiRatio > 0.35 ? "Moderate" : "Healthy ✓"}
+                        <p className={`text-xs tabular-nums ${emiRatio > 0.5 ? "text-destructive" : "text-muted-foreground"}`}>
+                          EMI is {(emiRatio * 100).toFixed(0)}% of income — {emiRatio > 0.5 ? "very high" : emiRatio > 0.35 ? "moderate" : "healthy"}
                         </p>
                       )}
                     </div>
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Employment Type <span className="text-red-500">*</span></Label>
+                    <Label className="text-xs text-muted-foreground">Employment type <span className="text-muted-foreground">*</span></Label>
                     <Select value={jobType} onValueChange={setJobType}>
                       <SelectTrigger><SelectValue placeholder="Select type" /></SelectTrigger>
                       <SelectContent>{JOB_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Additional Note <span className="ml-1 font-normal text-slate-400">(optional)</span></Label>
-                    <Textarea value={customerNote} onChange={(e) => setCustomerNote(e.target.value)} placeholder="Anything you'd like us to know…" rows={2} maxLength={500} className="resize-none text-sm" />
-                    <p className="text-right text-[10px] text-slate-400">{customerNote.length}/500</p>
+                    <Label className="text-xs text-muted-foreground">Additional note <span className="ml-1 font-normal text-muted-foreground">(optional)</span></Label>
+                    <Textarea value={customerNote} onChange={(e) => setCustomerNote(e.target.value)} placeholder="Anything you would like us to know" rows={2} maxLength={500} className="resize-none text-sm" />
+                    <p className="text-right text-xs text-muted-foreground">{customerNote.length}/500</p>
                   </div>
                 </div>
               </SectionCard>
 
               {/* Nominee */}
-              <SectionCard icon={UserCheck} iconCls="bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400" title="Nominee / Guarantor" sub="Emergency contact if you are unreachable">
+              <SectionCard icon={UserCheck} title="Nominee or guarantor" sub="Emergency contact if you are unreachable">
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Nominee Full Name <span className="text-red-500">*</span></Label>
+                      <Label className="text-xs text-muted-foreground">Nominee full name <span className="text-muted-foreground">*</span></Label>
                       <Input value={nomineeName} onChange={(e) => setNomineeName(e.target.value)} placeholder="e.g. Fatema Begum" className="font-medium" />
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Relation <span className="text-red-500">*</span></Label>
+                      <Label className="text-xs text-muted-foreground">Relation <span className="text-muted-foreground">*</span></Label>
                       <Select value={nomineeRelation} onValueChange={setNomineeRelation}>
                         <SelectTrigger><SelectValue placeholder="Select relation" /></SelectTrigger>
                         <SelectContent>{RELATION_TYPES.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
@@ -970,37 +1027,37 @@ export default function ApplyLoanPage() {
                     </div>
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Nominee Phone <span className="text-red-500">*</span></Label>
+                    <Label className="text-xs text-muted-foreground">Nominee phone <span className="text-muted-foreground">*</span></Label>
                     <div className="relative">
-                      <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <Phone className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                       <Input value={nomineePhone} onChange={(e) => setNomineePhone(e.target.value.replace(/\D/g, ""))} placeholder="01XXXXXXXXX" maxLength={11} className="pl-9 font-mono tracking-wider" />
                     </div>
                     {nomineePhone.length === 11 && (
-                      <p className={`text-[10px] font-semibold ${/^01[3-9]\d{8}$/.test(nomineePhone) ? "text-emerald-600 dark:text-emerald-400" : "text-red-500"}`}>
-                        {/^01[3-9]\d{8}$/.test(nomineePhone) ? "✓ Valid BD number" : "✗ Invalid format"}
+                      <p className={`text-xs ${/^01[3-9]\d{8}$/.test(nomineePhone) ? "text-muted-foreground" : "text-destructive"}`}>
+                        {/^01[3-9]\d{8}$/.test(nomineePhone) ? "Valid BD number" : "Not a valid number"}
                       </p>
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Nominee Address <span className="text-red-500">*</span></Label>
+                    <Label className="text-xs text-muted-foreground">Nominee address <span className="text-muted-foreground">*</span></Label>
                     <div className="relative">
-                      <MapPin className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                      <MapPin className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
                       <Textarea value={nomineeAddress} onChange={(e) => setNomineeAddress(e.target.value)} placeholder="House, Road, Area, District" rows={2} className="resize-none pl-9 text-sm" />
                     </div>
                   </div>
-                  <div className="flex items-start gap-3 rounded-xl border border-amber-100 bg-amber-50 p-3.5 dark:border-amber-900/40 dark:bg-amber-950/20">
-                    <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
-                    <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-                      Nominee is only contacted if we cannot reach you. Their photo will be uploaded in the next step.
+                  <div className="flex items-start gap-3 rounded-md border border-border p-3.5">
+                    <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      Nominee is only contacted if we cannot reach you, and their photo is uploaded in the next step.
                     </p>
                   </div>
                 </div>
               </SectionCard>
 
-              <div className="flex items-start gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-3.5 dark:border-emerald-900/40 dark:bg-emerald-950/20">
-                <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <p className="text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
-                  All personal information is encrypted and stored securely. Used only for loan eligibility assessment.
+              <div className="flex items-start gap-3 rounded-md border border-border p-3.5">
+                <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Your NID number is stored encrypted and your documents are kept private, used only to assess your application.
                 </p>
               </div>
             </div>
@@ -1010,18 +1067,18 @@ export default function ApplyLoanPage() {
               STEP 4 — DOCUMENT UPLOAD
           ══════════════════════════════════════════════════════════════ */}
           {step === 4 && (
-            <SectionCard icon={IdCard} iconCls="bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400" title="Upload Documents" sub="All 4 documents required for KYC verification">
+            <SectionCard icon={IdCard} title="Upload documents" sub="All 4 documents are required for identity verification">
               <div className="space-y-4">
                 {/* Progress */}
                 <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-semibold">
-                    <span className="text-slate-500">Upload Progress</span>
-                    <span className={allDocs ? "text-emerald-600 dark:text-emerald-400" : "text-blue-600 dark:text-blue-400"}>{docsCount} / {DOC_SLOTS.length} uploaded</span>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-muted-foreground">Upload progress</span>
+                    <span className="tabular-nums text-muted-foreground">{docsCount} / {DOC_SLOTS.length} uploaded</span>
                   </div>
-                  <Progress value={(docsCount / DOC_SLOTS.length) * 100} className="h-2" />
+                  <Progress value={(docsCount / DOC_SLOTS.length) * 100} className="h-1.5" />
                   {allDocs && (
-                    <p className="text-center text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                      ✓ All documents uploaded — you're ready to proceed!
+                    <p className="text-center text-xs text-muted-foreground">
+                      All documents uploaded, you are ready to proceed
                     </p>
                   )}
                 </div>
@@ -1034,13 +1091,13 @@ export default function ApplyLoanPage() {
                 </div>
 
                 {/* Tips */}
-                <div className="rounded-xl border border-amber-100 bg-amber-50 p-4 dark:border-amber-900/40 dark:bg-amber-950/20">
-                  <p className="mb-2.5 text-xs font-bold text-amber-700 dark:text-amber-300">📸 Photo Tips for Faster Approval</p>
-                  <ul className="space-y-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
-                    <li>• All NID text must be clearly readable — avoid glare and shadows</li>
-                    <li>• Selfie: face and NID both fully visible, good lighting</li>
-                    <li>• Nominee photo: clear portrait or passport-size, face visible</li>
-                    <li>• Each file: JPG or PNG format, maximum 1 MB per image</li>
+                <div className="rounded-md border border-border p-4">
+                  <p className="mb-2.5 text-[13px] font-medium">Photo tips for faster approval</p>
+                  <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted-foreground marker:text-border">
+                    <li>All NID text must be clearly readable, avoid glare and shadows</li>
+                    <li>Selfie: face and NID both fully visible, good lighting</li>
+                    <li>Nominee photo: clear portrait or passport-size, face visible</li>
+                    <li>Each file: JPG or PNG format, maximum 1 MB per image</li>
                   </ul>
                 </div>
               </div>
@@ -1052,58 +1109,58 @@ export default function ApplyLoanPage() {
           ══════════════════════════════════════════════════════════════ */}
           {step === 5 && product && (
             <div className="space-y-4">
-              {/* Hero banner */}
-              <div className={`overflow-hidden rounded-2xl bg-gradient-to-br ${plan.headerCls} p-6 text-white shadow-lg`}>
+              {/* The monthly figure is the one number that matters here. */}
+              <div className="overflow-hidden rounded-xl border border-border p-6">
                 <div className="flex items-start justify-between">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-widest opacity-70">{plan.label} · {plan.annualRate}% Flat</p>
-                    <p className="mt-1 text-4xl font-black">{fmt(Math.round(emi))}<span className="ml-1.5 text-lg font-medium opacity-75">/month</span></p>
+                    <p className="text-xs text-muted-foreground">{plan.label} · {plan.annualRate}% flat</p>
+                    <p className="mt-1 text-3xl font-medium tabular-nums">{fmt(Math.round(emi))}<span className="ml-1.5 text-sm font-normal text-muted-foreground">/month</span></p>
                   </div>
-                  <span className={`rounded-full px-3 py-1.5 text-xs font-black ${plan.badgeCls}`}>{plan.badge}</span>
+                  <span className="text-xs text-muted-foreground">{plan.badge}</span>
                 </div>
-                <div className="mt-4 grid grid-cols-4 gap-3 border-t border-white/10 pt-4">
+                <div className="mt-4 grid grid-cols-4 gap-3 border-t border-border pt-4">
                   {[
-                    ["Down Paid",  fmt(dp)],
-                    ["Loan Amt",   fmt(loanAmount)],
+                    ["Down paid",  fmt(dp)],
+                    ["Loan amt",   fmt(loanAmount)],
                     ["Tenure",     `${plan.months}M`],
-                    ["Total Pay",  fmt(Math.round(totalPayable))],
+                    ["Total pay",  fmt(Math.round(totalPayable))],
                   ].map(([k, v]) => (
                     <div key={k}>
-                      <p className="text-[10px] font-medium opacity-60">{k}</p>
-                      <p className="mt-0.5 text-sm font-bold">{v}</p>
+                      <p className="text-xs text-muted-foreground">{k}</p>
+                      <p className="mt-0.5 text-sm font-medium tabular-nums">{v}</p>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <SectionCard icon={FileText} iconCls="bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400" title="Review & Confirm" sub="Verify all details before submitting">
-                <div className="divide-y dark:divide-slate-700/60">
+              <SectionCard icon={FileText} title="Review and confirm" sub="Verify all details before submitting">
+                <div className="divide-y">
 
                   {/* Product */}
                   <div className="pb-4">
-                    <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Product</p>
-                    <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/40">
-                      {product.mainImage && <div className="relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg border"><Image src={product.mainImage} alt="" fill className="object-cover" /></div>}
-                      <div className="min-w-0"><p className="truncate text-sm font-semibold">{product.name}</p><p className="text-base font-black text-blue-600 dark:text-blue-400">{fmt(price)}</p></div>
+                    <p className="mb-3 text-[13px] font-medium">Product</p>
+                    <div className="flex items-center gap-3 rounded-md border border-border p-3">
+                      {product.mainImage && <div className="relative size-12 shrink-0 overflow-hidden rounded-md border border-border bg-muted"><Image src={product.mainImage} alt="" fill className="object-contain p-1" sizes="48px" /></div>}
+                      <div className="min-w-0"><p className="truncate text-sm font-medium">{product.name}</p><p className="text-base font-medium tabular-nums">{fmt(price)}</p></div>
                     </div>
                   </div>
 
                   {/* Loan */}
                   <div className="py-4">
-                    <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Loan Details</p>
-                    <div className="divide-y dark:divide-slate-700/40">
+                    <p className="mb-3 text-[13px] font-medium">Loan details</p>
+                    <div className="divide-y divide-border">
                       {[
-                        ["Product Price",   fmt(price),                    ""],
-                        ["Down Payment",    fmt(dp),                       "font-bold text-blue-600 dark:text-blue-400"],
-                        ["Loan Amount",     fmt(loanAmount),               "font-bold"],
-                        ["Plan",            `${plan.label} · ${plan.annualRate}% Flat`, `font-bold ${plan.textCls}`],
-                        ["Monthly EMI",     fmt(Math.round(emi)),          `font-black ${plan.textCls}`],
-                        ["Total Interest",  fmt(Math.round(totalInterest)),"text-amber-600 dark:text-amber-400"],
-                        ["Total Payable",   fmt(Math.round(totalPayable)), "font-bold"],
+                        ["Product price",   fmt(price),                    ""],
+                        ["Down payment",    fmt(dp),                       "font-medium"],
+                        ["Loan amount",     fmt(loanAmount),               "font-medium"],
+                        ["Plan",            `${plan.label} · ${plan.annualRate}% flat`, "font-medium"],
+                        ["Monthly EMI",     fmt(Math.round(emi)),          "font-medium"],
+                        ["Total interest",  fmt(Math.round(totalInterest)),""],
+                        ["Total payable",   fmt(Math.round(totalPayable)), "font-medium"],
                       ].map(([k, v, cls]) => (
                         <div key={k} className="flex items-center justify-between py-2.5 text-sm">
-                          <span className="text-slate-500 dark:text-slate-400">{k}</span>
-                          <span className={cls || "font-medium"}>{v}</span>
+                          <span className="text-muted-foreground">{k}</span>
+                          <span className={`tabular-nums ${cls}`}>{v}</span>
                         </div>
                       ))}
                     </div>
@@ -1111,12 +1168,12 @@ export default function ApplyLoanPage() {
 
                   {/* Applicant */}
                   <div className="py-4">
-                    <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Applicant</p>
-                    <div className="divide-y dark:divide-slate-700/40">
+                    <p className="mb-3 text-[13px] font-medium">Applicant</p>
+                    <div className="divide-y divide-border">
                       {[["Name",applicantName],["Address",applicantAddress],["NID",nidNumber],["Income",fmt(Number(monthlyIncome))],["Job",jobType]].map(([k,v])=>(
                         <div key={k} className="flex items-start justify-between gap-4 py-2 text-sm">
-                          <span className="flex-shrink-0 text-slate-500 dark:text-slate-400">{k}</span>
-                          <span className="text-right font-medium">{v}</span>
+                          <span className="shrink-0 text-muted-foreground">{k}</span>
+                          <span className="text-right font-medium tabular-nums">{v}</span>
                         </div>
                       ))}
                     </div>
@@ -1124,12 +1181,12 @@ export default function ApplyLoanPage() {
 
                   {/* Nominee */}
                   <div className="py-4">
-                    <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Nominee</p>
-                    <div className="divide-y dark:divide-slate-700/40">
+                    <p className="mb-3 text-[13px] font-medium">Nominee</p>
+                    <div className="divide-y divide-border">
                       {[["Name",nomineeName],["Relation",nomineeRelation],["Phone",nomineePhone],["Address",nomineeAddress]].map(([k,v])=>(
                         <div key={k} className="flex items-start justify-between gap-4 py-2 text-sm">
-                          <span className="flex-shrink-0 text-slate-500 dark:text-slate-400">{k}</span>
-                          <span className="text-right font-medium">{v}</span>
+                          <span className="shrink-0 text-muted-foreground">{k}</span>
+                          <span className="text-right font-medium tabular-nums">{v}</span>
                         </div>
                       ))}
                     </div>
@@ -1137,18 +1194,18 @@ export default function ApplyLoanPage() {
 
                   {/* Documents */}
                   <div className="py-4">
-                    <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Documents (4/4)</p>
+                    <p className="mb-3 text-[13px] font-medium">Documents ({docsCount}/{DOC_SLOTS.length})</p>
                     <div className="grid grid-cols-4 gap-2">
                       {DOC_SLOTS.map((slot) => {
                         const doc = docs[slot.key];
                         return (
-                          <div key={slot.key} className="overflow-hidden rounded-xl border">
+                          <div key={slot.key} className="overflow-hidden rounded-md border border-border">
                             {doc?.preview
-                              ? <div className="relative h-20 w-full bg-slate-100 dark:bg-slate-800"><Image src={doc.preview} alt={slot.label} fill className="object-cover" /></div>
-                              : <div className="flex h-20 items-center justify-center bg-slate-100 dark:bg-slate-800"><ImageIcon className="h-5 w-5 text-slate-300" /></div>}
+                              ? <div className="relative h-20 w-full bg-muted"><Image src={doc.preview} alt={slot.label} fill className="object-contain p-1" sizes="160px" unoptimized /></div>
+                              : <div className="flex h-20 items-center justify-center bg-muted"><ImageIcon className="size-5 text-muted-foreground" /></div>}
                             <div className="flex items-center gap-1 px-1.5 py-1">
-                              <CheckCheck className="h-2.5 w-2.5 flex-shrink-0 text-emerald-500" />
-                              <p className="truncate text-[9px] font-semibold text-slate-500">{slot.label}</p>
+                              {doc?.url && <CheckCheck className="size-3 shrink-0 text-muted-foreground" />}
+                              <p className="truncate text-[10px] text-muted-foreground">{slot.label}</p>
                             </div>
                           </div>
                         );
@@ -1158,17 +1215,17 @@ export default function ApplyLoanPage() {
 
                   {customerNote && (
                     <div className="py-4">
-                      <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">Note</p>
-                      <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500 dark:bg-slate-800/40">{customerNote}</p>
+                      <p className="mb-2 text-[13px] font-medium">Note</p>
+                      <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">{customerNote}</p>
                     </div>
                   )}
 
                   {/* Disclaimer */}
                   <div className="pt-4">
-                    <div className="flex items-start gap-3 rounded-xl border border-amber-100 bg-amber-50/60 p-3.5 dark:border-amber-900/30 dark:bg-amber-950/10">
-                      <Clock className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
-                      <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-                        By submitting, you agree to our loan terms. Upon approval, down payment of <strong>{fmt(dp)}</strong> must be paid within <strong>48 hours</strong> to activate the loan. Failure to pay will cancel the application.
+                    <div className="flex items-start gap-3 rounded-md border border-border p-3.5">
+                      <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        By submitting, you agree to our loan terms. Upon approval, the down payment of <strong className="text-foreground">{fmt(dp)}</strong> must be paid within <strong className="text-foreground">{sysSettings.downPaymentWindowHours} hours</strong> to activate the loan — if it is not paid in time, the application is cancelled automatically.
                       </p>
                     </div>
                   </div>
@@ -1180,20 +1237,20 @@ export default function ApplyLoanPage() {
           {/* Navigation */}
           <div className="flex items-center justify-between gap-3 pb-6">
             <Button variant="outline" onClick={prev} disabled={step === 1 || loading} className="gap-2">
-              <ChevronLeft className="h-4 w-4" />Back
+              <ChevronLeft className="size-4" />Back
             </Button>
             {step < STEPS.length ? (
-              <Button onClick={next} disabled={initBusy} className="gap-2 bg-blue-600 px-6 hover:bg-blue-700">
-                Continue <ChevronRight className="h-4 w-4" />
+              <Button onClick={next} disabled={initBusy} className="gap-2 px-6">
+                Continue <ChevronRight className="size-4" />
               </Button>
             ) : (
-              <Button onClick={submit} disabled={loading} className={`gap-2 bg-gradient-to-r ${plan.headerCls} px-8 text-white border-0 hover:opacity-90`}>
-                {loading ? <><Loader2 className="h-4 w-4 animate-spin" />Submitting…</> : <><BadgeCheck className="h-4 w-4" />Submit Application</>}
+              <Button onClick={submit} disabled={loading} className="gap-2 px-8">
+                {loading ? <><Loader2 className="size-4 animate-spin" />Submitting</> : <><BadgeCheck className="size-4" />Submit application</>}
               </Button>
             )}
           </div>
 
-          <p className="pb-2 text-center text-xs text-slate-400">Step {step} of {STEPS.length} · {STEPS[step - 1].label}</p>
+          <p className="pb-2 text-center text-xs tabular-nums text-muted-foreground">Step {step} of {STEPS.length} · {STEPS[step - 1].label}</p>
         </div>
       </div>
     </TooltipProvider>

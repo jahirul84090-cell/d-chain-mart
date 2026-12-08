@@ -47,11 +47,11 @@ const PendingReviewsList = () => {
 
   if (loading) {
     return (
-      <div className="w-full bg-white rounded-xl shadow-xl p-6 border-l-4 border-primary animate-pulse transition-all duration-300">
-        <div className="h-6 bg-gray-200 rounded w-2/3 mb-4"></div>
+      <div className="w-full animate-pulse rounded-xl border border-border p-5">
+        <div className="mb-4 h-5 w-2/3 rounded bg-muted"></div>
         <div className="space-y-2">
-          <div className="h-4 bg-gray-100 rounded"></div>
-          <div className="h-4 bg-gray-100 rounded w-5/6"></div>
+          <div className="h-4 rounded bg-muted"></div>
+          <div className="h-4 w-5/6 rounded bg-muted"></div>
         </div>
       </div>
     );
@@ -59,79 +59,71 @@ const PendingReviewsList = () => {
 
   if (error) {
     return (
-      <div className="w-full bg-red-50 rounded-xl shadow-md p-6 border-l-4 border-red-500 text-red-700 transition-all duration-300">
-        <p className="font-medium">Error loading reviews:</p>
-        <p className="text-sm mt-1">{error}</p>
+      <div className="w-full rounded-xl border border-border p-5">
+        <p className="text-sm font-medium text-destructive">Could not load your reviews</p>
+        <p className="mt-1 text-sm text-muted-foreground">{error}</p>
       </div>
     );
   }
 
   if (status === "unauthenticated") {
     return (
-      <div className="w-full bg-blue-50 rounded-xl shadow-md p-6 border-l-4 border-blue-500 text-blue-700 transition-all duration-300">
-        <p className="font-semibold">Authentication Required</p>
-        <p className="text-sm mt-1">
-          Please log in to view products awaiting your review.
+      <div className="w-full rounded-xl border border-border p-5">
+        <p className="text-sm font-medium">Log in to see your reviews</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Products waiting for your review appear here once you are signed in
         </p>
       </div>
     );
   }
 
   return (
-    <div className="w-full bg-white rounded-xl shadow-xl p-6 border-l-4 border-yellow-500 transition-all duration-300">
-      <div className="flex justify-between items-start mb-4">
-        <div className="flex items-center">
-          <MessageSquare className="w-6 h-6 mr-3 text-yellow-600 flex-shrink-0" />
-          <h3 className="text-xl font-bold text-gray-800 tracking-tight">
-            Reviews Pending
-          </h3>
+    <div className="w-full rounded-xl border border-border p-5">
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <h3 className="text-base font-medium">Reviews pending</h3>
         </div>
 
-        <div
-          className={`text-4xl font-extrabold ${
-            pendingCount > 0 ? "text-red-600" : "text-green-600"
-          } flex-shrink-0`}
-        >
+        <span className="shrink-0 text-2xl font-medium leading-none tabular-nums">
           {pendingCount}
-        </div>
+        </span>
       </div>
 
-      <p className="text-sm text-gray-500 border-b pb-4">
+      <p className="border-b border-border pb-4 text-sm text-muted-foreground">
         {pendingCount > 0
-          ? `You have ${pendingCount} products ready for your valuable feedback. Click "Review Now" to start.`
-          : "All caught up! No reviews are currently pending."}
+          ? `${pendingCount} ${pendingCount === 1 ? "product is" : "products are"} waiting for your review`
+          : "Nothing waiting for a review right now"}
       </p>
 
       {pendingCount > 0 && (
         <div className="mt-4 space-y-3">
-          <h4 className="text-xs font-semibold uppercase text-gray-500">
-            Products
-          </h4>
+          <h4 className="text-[13px] font-medium">Products</h4>
           {pendingProducts.map((product) => (
             <div
               key={product.id}
-              className="flex items-center justify-between p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors border border-gray-100"
+              className="flex items-center justify-between gap-3 rounded-md border border-border p-3 transition-colors hover:bg-muted/50"
             >
-              <div className="flex items-center space-x-3 min-w-0">
-                <div className="relative w-10 h-10 flex-shrink-0 rounded-md overflow-hidden border">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="relative size-10 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
                   <Image
                     src={product.imageUrl || "/placeholder.png"}
                     alt={product.name || "Product"}
                     fill
-                    style={{ objectFit: "cover" }}
+                    className="object-contain p-1"
                     sizes="40px"
                   />
                 </div>
-                <span className="font-medium text-sm text-gray-700 truncate min-w-0 max-w-[calc(100%-60px)]">
+                <span className="min-w-0 truncate text-sm font-medium">
                   {product.name}
                 </span>
               </div>
 
               <Link
-                className="text-xs font-semibold text-primary hover:text-primary/80 transition-colors flex-shrink-0 ml-3"
+                className="shrink-0 text-[13px] text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
                 href={`/${product?.slug}`}
               >
-                Review Now &rarr;
+                Review
               </Link>
             </div>
           ))}

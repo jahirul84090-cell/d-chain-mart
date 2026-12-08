@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
-import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import Link from "next/link";
+import { useSearchParams, usePathname } from "next/navigation";
 import {
   Search,
   Filter,
@@ -38,38 +39,20 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { formatBDT } from "@/lib/format";
+import { SHOP_MAX_PRICE, SHOP_PAGE_SIZE, readShopParams, shopParamsKey } from "@/lib/shop-params";
 import { useDebounce } from "@/lib/useDebounce";
 import { useCartWithSession } from "@/lib/cartStore";
-import useWishlistStore from "@/lib/wishlistStore";
+import { useWishlistWithSession } from "@/lib/wishlistStore";
+import { ProductCardSkeleton } from "@/components/productCard/ProductCardSkeleton";
 import MergedProductCard from "@/components/productCard/MargedProductCard";
+import ShopHeading from "./ShopHeading";
 
 // Max price constant — change if your products go higher
-const MAX_PRICE = 200000;
+const MAX_PRICE = SHOP_MAX_PRICE;
 
 const ProductSkeleton = ({ viewMode }) => (
-  <div
-    className={cn(
-      "rounded-2xl overflow-hidden animate-pulse bg-white border border-border shadow-sm",
-      viewMode === "list"
-        ? "flex flex-row items-center p-4 gap-5"
-        : "flex flex-col"
-    )}
-  >
-    <div
-      className={cn(
-        "bg-muted",
-        viewMode === "list"
-          ? "w-32 h-32 rounded-xl flex-shrink-0"
-          : "w-full h-52"
-      )}
-    />
-    <div className={cn("flex-1 space-y-3", viewMode === "list" ? "" : "p-4")}>
-      <div className="h-4 bg-muted rounded-md w-3/5" />
-      <div className="h-3 bg-muted rounded-md w-2/5" />
-      <div className="h-3 bg-muted rounded-md w-1/4" />
-      <div className="h-10 bg-muted rounded-xl w-full mt-3" />
-    </div>
-  </div>
+  <ProductCardSkeleton className={viewMode === "list" ? "sm:max-w-none" : ""} />
 );
 
 const StarRow = ({ count }) => (
@@ -78,10 +61,10 @@ const StarRow = ({ count }) => (
       <Star
         key={i}
         className={cn(
-          "h-3.5 w-3.5",
+          "size-3.5",
           i < count
-            ? "fill-amber-400 text-amber-400"
-            : "fill-muted text-muted-foreground/30"
+            ? "fill-foreground text-foreground"
+            : "fill-muted text-border"
         )}
       />
     ))}
@@ -104,10 +87,10 @@ const FilterPanel = ({
     <div className="flex flex-col gap-6 h-full">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <SlidersHorizontal className="h-4 w-4 text-primary" />
-          <span className="font-semibold text-sm text-foreground">Filters</span>
+          <SlidersHorizontal className="size-4 text-muted-foreground" />
+          <span className="text-sm font-medium text-foreground">Filters</span>
           {activeCount > 0 && (
-            <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-primary text-primary-foreground text-[11px] font-bold">
+            <span className="text-sm tabular-nums text-muted-foreground">
               {activeCount}
             </span>
           )}
@@ -115,9 +98,9 @@ const FilterPanel = ({
         {activeCount > 0 && (
           <button
             onClick={onClearFilters}
-            className="text-xs text-muted-foreground hover:text-primary transition-colors"
+            className="text-xs text-muted-foreground transition-colors hover:text-foreground"
           >
-            Reset all
+            Clear all
           </button>
         )}
       </div>
@@ -125,40 +108,30 @@ const FilterPanel = ({
       <Separator />
 
       <div className="space-y-4">
-        <p className="text-[11px] font-bold tracking-[0.12em] uppercase text-muted-foreground">
-          Price Range
-        </p>
+        <p className="text-[13px] font-medium text-foreground">Price range</p>
         <Slider
           value={displayPriceRange}
           max={MAX_PRICE}
           step={500}
           onValueChange={handlePriceRangeChange}
-          className="[&_[role=slider]]:border-2 [&_[role=slider]]:border-primary [&_[role=slider]]:shadow-md [&_[role=slider]]:bg-background [&_.bg-primary]:bg-primary"
         />
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold bg-primary/10 text-primary px-3 py-1.5 rounded-lg border border-primary/20">
-            ৳ {displayPriceRange[0].toLocaleString()}
-          </span>
-          <div className="flex-1 h-px bg-border" />
-          <span className="text-xs font-semibold bg-primary/10 text-primary px-3 py-1.5 rounded-lg border border-primary/20">
-            ৳ {displayPriceRange[1].toLocaleString()}
-          </span>
+        <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+          <span>{formatBDT(displayPriceRange[0])}</span>
+          <span>{formatBDT(displayPriceRange[1])}</span>
         </div>
       </div>
 
       <div className="space-y-3 flex-1 overflow-y-auto">
-        <p className="text-[11px] font-bold tracking-[0.12em] uppercase text-muted-foreground">
-          Categories
-        </p>
-        <div className="space-y-1.5">
+        <p className="text-[13px] font-medium text-foreground">Categories</p>
+        <div className="space-y-1">
           {categories.map((cat) => (
             <div
               key={cat.id}
               onClick={() => handleCategoryToggle(cat.id)}
               className={cn(
-                "flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-colors",
+                "flex h-9 cursor-pointer items-center gap-3 rounded-md px-3 transition-colors",
                 selectedCategories.includes(cat.id)
-                  ? "bg-primary/10 border border-primary/20"
+                  ? "bg-muted"
                   : "hover:bg-muted/60"
               )}
             >
@@ -166,7 +139,6 @@ const FilterPanel = ({
                 id={`cat-${cat.id}`}
                 checked={selectedCategories.includes(cat.id)}
                 onCheckedChange={() => handleCategoryToggle(cat.id)}
-                className="border-primary data-[state=checked]:bg-primary data-[state=checked]:border-primary"
               />
               <Label
                 htmlFor={`cat-${cat.id}`}
@@ -182,30 +154,22 @@ const FilterPanel = ({
       <Separator />
 
       <div className="space-y-3">
-        <p className="text-[11px] font-bold tracking-[0.12em] uppercase text-muted-foreground">
-          Minimum Rating
-        </p>
+        <p className="text-[13px] font-medium text-foreground">Minimum rating</p>
         <RadioGroup
           value={String(minRating)}
           onValueChange={(v) => setMinRating(Number(v))}
-          className="space-y-1.5"
+          className="space-y-1"
         >
           {[0, 1, 2, 3, 4, 5].map((r) => (
             <div
               key={r}
               className={cn(
-                "flex items-center gap-3 px-3 py-2 rounded-xl cursor-pointer transition-colors",
-                minRating === r
-                  ? "bg-primary/10 border border-primary/20"
-                  : "hover:bg-muted/60"
+                "flex h-9 cursor-pointer items-center gap-3 rounded-md px-3 transition-colors",
+                minRating === r ? "bg-muted" : "hover:bg-muted/60"
               )}
               onClick={() => setMinRating(r)}
             >
-              <RadioGroupItem
-                value={String(r)}
-                id={`rating-${r}`}
-                className="border-primary text-primary"
-              />
+              <RadioGroupItem value={String(r)} id={`rating-${r}`} />
               <Label
                 htmlFor={`rating-${r}`}
                 className="cursor-pointer flex items-center gap-2 flex-1"
@@ -225,16 +189,30 @@ const FilterPanel = ({
           ))}
         </RadioGroup>
       </div>
-
-      <Separator />
     </div>
   );
 };
 
-export default function AllProducts() {
+// Products per page; also used for the "Showing X–Y of Z" line.
+const PAGE_SIZE = SHOP_PAGE_SIZE;
+
+// One style for every removable filter chip, whatever it filters by.
+const chipClass =
+  "cursor-pointer select-none gap-1.5 rounded-md border border-border bg-muted px-2 py-1 text-xs font-normal text-foreground transition-colors hover:bg-accent";
+
+/**
+ * The shop listing. The server renders the first view for whatever filters
+ * and page are in the URL (`initialData`), so the products are in the HTML
+ * for visitors and search engines. After that the list updates in the
+ * browser as filters change.
+ */
+export default function AllProducts({ initialData = null, initialKey = null }) {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const pathname = usePathname();
+
+  // Set while the server-rendered products still match the current filters,
+  // so they are not fetched a second time on load.
+  const serverRenderedKey = useRef(initialData ? initialKey : null);
 
   // Price range — only apply filter if user has changed from defaults
   const [displayPriceRange, setDisplayPriceRange] = useState([
@@ -255,16 +233,21 @@ export default function AllProducts() {
     searchParams.get("sort") || "newest"
   );
   const [viewMode, setViewMode] = useState(searchParams.get("view") || "grid");
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [totalProducts, setTotalProducts] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
+  const [products, setProducts] = useState(initialData?.products || []);
+  // True while a request is in flight — the initial load and every filter,
+  // sort or page change after it. The grid distinguishes the two: nothing
+  // to show yet renders skeletons, but a refetch over existing results
+  // dims them in place instead of replacing them, so changing a filter
+  // does not flash the whole page back to grey boxes every time.
+  const [isFetching, setIsFetching] = useState(!initialData);
+  const [totalProducts, setTotalProducts] = useState(initialData?.total || 0);
+  const [totalPages, setTotalPages] = useState(initialData?.totalPages || 1);
   const [currentPage, setCurrentPage] = useState(
     Number(searchParams.get("page")) || 1
   );
   const [hasInitialized, setHasInitialized] = useState(false);
 
-  const { wishlist, fetchWishlist } = useWishlistStore();
+  const { wishlist } = useWishlistWithSession();
   const debouncedSearchQuery = useDebounce(searchQuery, 500);
 
   const updateUrlParams = useCallback(
@@ -294,12 +277,24 @@ export default function AllProducts() {
         }
       });
       const queryString = params.toString();
-      router.replace(queryString ? `${pathname}?${queryString}` : pathname, {
-        scroll: false,
-      });
+      const url = queryString ? `${pathname}?${queryString}` : pathname;
+      // The list is refreshed in the browser, so the address bar is updated
+      // without asking the server to render the page again. A page change is
+      // a new history entry (Back returns to the previous page of results).
+      if (updates.page && Object.keys(updates).length === 1) {
+        window.history.pushState(null, "", url);
+      } else {
+        window.history.replaceState(null, "", url);
+      }
     },
-    [router, pathname, searchParams]
+    [pathname, searchParams]
   );
+
+  // Back/Forward: follow the page number in the address bar.
+  useEffect(() => {
+    const urlPage = readShopParams(searchParams).page;
+    setCurrentPage((current) => (current === urlPage ? current : urlPage));
+  }, [searchParams]);
 
   const handlePriceRangeChange = useCallback(
     (value) => {
@@ -310,9 +305,6 @@ export default function AllProducts() {
     [updateUrlParams]
   );
 
-  useEffect(() => {
-    fetchWishlist();
-  }, [fetchWishlist]);
 
   // Fetch categories — always unblock product fetch via finally
   useEffect(() => {
@@ -342,13 +334,26 @@ export default function AllProducts() {
 
   // Fetch products — no price filter sent if at defaults
   useEffect(() => {
+    // The server already rendered exactly this view: nothing to fetch.
+    const key = shopParamsKey({
+      q: debouncedSearchQuery.trim(),
+      categoryIds: selectedCategories,
+      minPrice: debouncedPriceRange[0],
+      maxPrice: debouncedPriceRange[1],
+      minRating,
+      sort: sortOption,
+      page: currentPage,
+    });
+    if (serverRenderedKey.current === key) return;
     if (!hasInitialized) return;
+    serverRenderedKey.current = null;
 
     const fetchProducts = async () => {
-      setLoading(true);
+      setIsFetching(true);
 
       const params = new URLSearchParams({
         page: currentPage,
+        limit: PAGE_SIZE,
         sortBy: sortOption,
         isActive: true,
       });
@@ -381,7 +386,7 @@ export default function AllProducts() {
       } catch {
         setProducts([]);
       } finally {
-        setLoading(false);
+        setIsFetching(false);
       }
     };
 
@@ -414,7 +419,7 @@ export default function AllProducts() {
     setSearchQuery("");
     setCurrentPage(1);
     setSortOption("newest");
-    router.replace(pathname, { scroll: false });
+    window.history.replaceState(null, "", pathname);
   };
 
   const currentCategoryNames = useMemo(
@@ -430,6 +435,26 @@ export default function AllProducts() {
     (minRating > 0 ? 1 : 0) +
     (searchQuery ? 1 : 0);
 
+  // Address of another page of the same results. Pagination uses real links
+  // so every page can be opened, shared and crawled.
+  const pageHref = (page) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (page > 1) params.set("page", String(page));
+    else params.delete("page");
+    const query = params.toString();
+    return query ? `${pathname}?${query}` : pathname;
+  };
+
+  const goToPage = (event, page) => {
+    // Let the browser handle "open in new tab" and similar clicks itself.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    if (page === currentPage) return;
+    setCurrentPage(page);
+    updateUrlParams({ page });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const renderPagination = () => {
     if (totalPages <= 1) return null;
     const pages = Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -439,21 +464,28 @@ export default function AllProducts() {
         page === totalPages ||
         Math.abs(page - currentPage) <= 1
     );
+    const arrowClass = "size-9 rounded-md border-border";
     return (
-      <div className="flex justify-center items-center gap-1.5 mt-10 flex-wrap">
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={() => {
-            const next = currentPage - 1;
-            setCurrentPage(next);
-            updateUrlParams({ page: next });
-          }}
-          disabled={currentPage === 1}
-          className="h-9 w-9 rounded-xl border-border hover:border-primary hover:text-primary disabled:opacity-40"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
+      <nav
+        aria-label="Product pages"
+        className="mt-10 flex flex-wrap items-center justify-center gap-1.5"
+      >
+        {currentPage > 1 ? (
+          <Button asChild variant="outline" size="icon" className={arrowClass}>
+            <Link
+              href={pageHref(currentPage - 1)}
+              rel="prev"
+              aria-label="Previous page"
+              onClick={(e) => goToPage(e, currentPage - 1)}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Link>
+          </Button>
+        ) : (
+          <Button variant="outline" size="icon" disabled aria-label="Previous page" className={cn(arrowClass, "opacity-40")}>
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+        )}
         {visible.map((page, index) => {
           const prev = visible[index - 1];
           return (
@@ -462,69 +494,56 @@ export default function AllProducts() {
                 <span className="text-muted-foreground text-sm px-1">…</span>
               )}
               <Button
+                asChild
                 variant={currentPage === page ? "default" : "outline"}
                 size="icon"
-                onClick={() => {
-                  setCurrentPage(page);
-                  updateUrlParams({ page });
-                }}
                 className={cn(
-                  "h-9 w-9 rounded-xl text-sm font-medium transition-all",
+                  "size-9 rounded-md text-sm font-medium tabular-nums transition-colors",
                   currentPage === page
-                    ? "bg-primary text-primary-foreground shadow-md scale-105"
-                    : "border-border hover:border-primary hover:text-primary"
+                    ? "bg-primary text-primary-foreground"
+                    : "border-border"
                 )}
               >
-                {page}
+                <Link
+                  href={pageHref(page)}
+                  aria-label={`Page ${page}`}
+                  aria-current={currentPage === page ? "page" : undefined}
+                  onClick={(e) => goToPage(e, page)}
+                >
+                  {page}
+                </Link>
               </Button>
             </span>
           );
         })}
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={() => {
-            const next = currentPage + 1;
-            setCurrentPage(next);
-            updateUrlParams({ page: next });
-          }}
-          disabled={currentPage === totalPages}
-          className="h-9 w-9 rounded-xl border-border hover:border-primary hover:text-primary disabled:opacity-40"
-        >
-          <ChevronRight className="h-4 w-4" />
-        </Button>
-      </div>
+        {currentPage < totalPages ? (
+          <Button asChild variant="outline" size="icon" className={arrowClass}>
+            <Link
+              href={pageHref(currentPage + 1)}
+              rel="next"
+              aria-label="Next page"
+              onClick={(e) => goToPage(e, currentPage + 1)}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Link>
+          </Button>
+        ) : (
+          <Button variant="outline" size="icon" disabled aria-label="Next page" className={cn(arrowClass, "opacity-40")}>
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        )}
+      </nav>
     );
   };
 
   return (
-    <div className="min-h-screen bg-muted/30">
-      <div className="relative overflow-hidden">
-        <div
-          className="absolute inset-0 opacity-10"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle at 70% 50%, white 0%, transparent 60%)",
-          }}
-        />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-10 relative z-10">
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] mb-1.5">
-            Our Store
-          </p>
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-            Product Catalog
-          </h1>
-          <p className="mt-2 text-sm max-w-md leading-relaxed">
-            Explore our full collection — filter, sort, and discover exactly
-            what you need.
-          </p>
-        </div>
-      </div>
+    <div className="bg-background">
+      <ShopHeading />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-8">
-        <div className="flex flex-col lg:flex-row gap-7">
-          <aside className="hidden lg:block w-64 flex-shrink-0">
-            <div className="sticky top-6 bg-white rounded-2xl border border-border shadow-sm p-6 min-h-[60vh]">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-6 lg:flex-row lg:gap-8">
+          <aside className="hidden w-64 flex-shrink-0 lg:block">
+            <div className="sticky top-[calc(var(--header-h)_+_1.5rem)] rounded-xl border border-border bg-card p-5">
               <FilterPanel
                 displayPriceRange={displayPriceRange}
                 handlePriceRangeChange={handlePriceRangeChange}
@@ -542,19 +561,19 @@ export default function AllProducts() {
             </div>
           </aside>
 
-          <div className="flex-1 min-w-0 space-y-4">
-            <div className="bg-white rounded-2xl border border-border shadow-sm px-4 py-3 flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <div className="min-w-0 flex-1 space-y-4">
+            <div className="flex flex-wrap items-center gap-3 border-b border-border pb-4">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  placeholder="Search products…"
+                  placeholder="Search"
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
                     setCurrentPage(1);
                     updateUrlParams({ q: e.target.value, page: 1 });
                   }}
-                  className="pl-9 pr-9 h-10 rounded-xl border-border focus-visible:ring-1 focus-visible:ring-primary focus-visible:border-primary bg-muted/40 text-sm"
+                  className="h-10 rounded-md border-border bg-background pl-9 pr-9 text-sm"
                 />
                 {searchQuery && (
                   <button
@@ -563,9 +582,10 @@ export default function AllProducts() {
                       setCurrentPage(1);
                       updateUrlParams({ q: "", page: 1 });
                     }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    aria-label="Clear search"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
                   >
-                    <XCircle className="h-4 w-4" />
+                    <XCircle className="size-4" />
                   </button>
                 )}
               </div>
@@ -574,20 +594,20 @@ export default function AllProducts() {
                 <SheetTrigger asChild>
                   <Button
                     variant="outline"
-                    className="lg:hidden h-10 rounded-xl border-border gap-2 text-sm font-medium hover:border-primary hover:text-primary transition-colors"
+                    className="h-10 gap-2 rounded-md text-sm font-medium lg:hidden"
                   >
-                    <Filter className="h-4 w-4" />
+                    <Filter className="size-4" />
                     Filters
                     {activeFilterCount > 0 && (
-                      <span className="h-5 w-5 rounded-full bg-primary text-primary-foreground text-[11px] font-bold flex items-center justify-center">
+                      <span className="tabular-nums text-muted-foreground">
                         {activeFilterCount}
                       </span>
                     )}
                   </Button>
                 </SheetTrigger>
                 <SheetContent side="left" className="w-80 flex flex-col p-0 gap-0">
-                  <SheetHeader className="p-5 border-b border-border">
-                    <SheetTitle className="text-base font-bold">Filters</SheetTitle>
+                  <SheetHeader className="border-b border-border p-5">
+                    <SheetTitle className="text-base font-medium">Filters</SheetTitle>
                   </SheetHeader>
                   <div className="flex-1 overflow-y-auto p-5">
                     <FilterPanel
@@ -605,13 +625,13 @@ export default function AllProducts() {
                       onClearFilters={handleClearFilters}
                     />
                   </div>
-                  <SheetFooter className="p-5 border-t border-border">
+                  <SheetFooter className="border-t border-border p-5">
                     <Button
                       onClick={handleClearFilters}
                       variant="outline"
-                      className="w-full rounded-xl h-10 border-border hover:border-destructive hover:text-destructive"
+                      className="h-10 w-full rounded-md"
                     >
-                      Reset All Filters
+                      Clear all filters
                     </Button>
                   </SheetFooter>
                 </SheetContent>
@@ -626,43 +646,48 @@ export default function AllProducts() {
                     updateUrlParams({ sort: value, page: 1 });
                   }}
                 >
-                  <SelectTrigger className="h-10 w-48 rounded-xl border-border text-sm focus:ring-1 focus:ring-primary">
+                  <SelectTrigger className="h-10 w-48 rounded-md border-border text-sm">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="rounded-xl border-border shadow-lg">
-                    <SelectItem value="newest">Newest Arrivals</SelectItem>
-                    <SelectItem value="oldest">Oldest First</SelectItem>
-                    <SelectItem value="price-asc">Price: Low → High</SelectItem>
-                    <SelectItem value="price-desc">Price: High → Low</SelectItem>
+                  <SelectContent className="rounded-md border-border">
+                    <SelectItem value="newest">Newest arrivals</SelectItem>
+                    <SelectItem value="deals">Best deals</SelectItem>
+                    <SelectItem value="oldest">Oldest first</SelectItem>
+                    <SelectItem value="price-asc">Price: low to high</SelectItem>
+                    <SelectItem value="price-desc">Price: high to low</SelectItem>
                   </SelectContent>
                 </Select>
 
-                <div className="flex items-center bg-muted/60 rounded-xl p-1 gap-0.5 border border-border">
+                <div className="flex h-10 items-center gap-1 rounded-md border border-border bg-muted p-1">
                   <Button
                     size="icon"
                     variant="ghost"
+                    aria-label="Grid view"
+                    aria-pressed={viewMode === "grid"}
                     onClick={() => { setViewMode("grid"); updateUrlParams({ view: "grid" }); }}
                     className={cn(
-                      "h-8 w-8 rounded-lg transition-all",
+                      "size-8 rounded transition-colors",
                       viewMode === "grid"
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground hover:bg-transparent"
+                        ? "border border-border bg-background text-foreground"
+                        : "text-muted-foreground hover:bg-transparent hover:text-foreground"
                     )}
                   >
-                    <LayoutGrid className="h-4 w-4" />
+                    <LayoutGrid className="size-4" />
                   </Button>
                   <Button
                     size="icon"
                     variant="ghost"
+                    aria-label="List view"
+                    aria-pressed={viewMode === "list"}
                     onClick={() => { setViewMode("list"); updateUrlParams({ view: "list" }); }}
                     className={cn(
-                      "h-8 w-8 rounded-lg transition-all",
+                      "size-8 rounded transition-colors",
                       viewMode === "list"
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground hover:bg-transparent"
+                        ? "border border-border bg-background text-foreground"
+                        : "text-muted-foreground hover:bg-transparent hover:text-foreground"
                     )}
                   >
-                    <List className="h-4 w-4" />
+                    <List className="size-4" />
                   </Button>
                 </div>
               </div>
@@ -670,13 +695,13 @@ export default function AllProducts() {
 
             {(currentCategoryNames.length > 0 || minRating > 0 || searchQuery) && (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-muted-foreground font-medium">
-                  Active filters:
+                <span className="text-xs text-muted-foreground">
+                  Active filters
                 </span>
                 {currentCategoryNames.map((name) => (
                   <Badge
                     key={name}
-                    className="bg-primary/10 text-primary border border-primary/25 rounded-full px-3 py-1 text-xs font-medium gap-1.5 hover:bg-primary/20 cursor-pointer transition-colors select-none"
+                    className={chipClass}
                     onClick={() =>
                       handleCategoryToggle(
                         categories.find((c) => c.name === name)?.id
@@ -684,97 +709,94 @@ export default function AllProducts() {
                     }
                   >
                     {name}
-                    <XCircle className="h-3 w-3 flex-shrink-0" />
+                    <XCircle className="size-3 flex-shrink-0 text-muted-foreground" />
                   </Badge>
                 ))}
                 {minRating > 0 && (
                   <Badge
-                    className="bg-amber-50 text-amber-700 border border-amber-200 rounded-full px-3 py-1 text-xs font-medium gap-1.5 hover:bg-amber-100 cursor-pointer transition-colors select-none"
+                    className={chipClass}
                     onClick={() => {
                       setMinRating(0);
                       setCurrentPage(1);
                       updateUrlParams({ minRating: 0, page: 1 });
                     }}
                   >
-                    {minRating}★ & up
-                    <XCircle className="h-3 w-3 flex-shrink-0" />
+                    <span className="tabular-nums">{minRating}</span> stars and up
+                    <XCircle className="size-3 flex-shrink-0 text-muted-foreground" />
                   </Badge>
                 )}
                 {searchQuery && (
                   <Badge
-                    className="bg-sky-50 text-sky-700 border border-sky-200 rounded-full px-3 py-1 text-xs font-medium gap-1.5 hover:bg-sky-100 cursor-pointer transition-colors select-none"
+                    className={chipClass}
                     onClick={() => {
                       setSearchQuery("");
                       setCurrentPage(1);
                       updateUrlParams({ q: "", page: 1 });
                     }}
                   >
-                    "{searchQuery}"
-                    <XCircle className="h-3 w-3 flex-shrink-0" />
+                    {searchQuery}
+                    <XCircle className="size-3 flex-shrink-0 text-muted-foreground" />
                   </Badge>
                 )}
                 <button
                   onClick={handleClearFilters}
-                  className="text-xs text-muted-foreground hover:text-destructive transition-colors underline underline-offset-2 ml-1"
+                  className="ml-1 text-xs text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
                 >
                   Clear all
                 </button>
               </div>
             )}
 
-            {!loading && products.length > 0 && (
-              <p className="text-xs text-muted-foreground font-medium">
-                Showing{" "}
-                <span className="text-foreground font-semibold">
-                  {(currentPage - 1) * products.length + 1}–
-                  {Math.min(currentPage * products.length, totalProducts)}
-                </span>{" "}
-                of{" "}
-                <span className="text-foreground font-semibold">
-                  {totalProducts}
-                </span>{" "}
-                products
+            {products.length > 0 && (
+              <p className="text-[13px] tabular-nums text-muted-foreground">
+                Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+                {Math.min((currentPage - 1) * PAGE_SIZE + products.length, totalProducts)}{" "}
+                of {totalProducts} products
               </p>
             )}
 
-            {loading ? (
+            {isFetching && products.length === 0 ? (
               <div
                 className={cn(
-                  "grid gap-5",
+                  "grid gap-4",
                   viewMode === "grid"
-                    ? "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
+                    ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
                     : "grid-cols-1"
                 )}
               >
-                {Array.from({ length: 9 }).map((_, i) => (
+                {Array.from({ length: 8 }).map((_, i) => (
                   <ProductSkeleton key={i} viewMode={viewMode} />
                 ))}
               </div>
             ) : products.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-24 bg-white rounded-2xl border border-border shadow-sm text-center px-6">
-                <div className="h-20 w-20 rounded-full bg-primary/10 flex items-center justify-center mb-5">
-                  <PackageSearch className="h-10 w-10 text-primary" />
+              <div className="flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-16 text-center">
+                <div className="flex size-12 items-center justify-center rounded-full bg-muted">
+                  <PackageSearch className="size-5 text-muted-foreground" />
                 </div>
-                <h2 className="text-xl font-bold text-foreground mb-2">
-                  No Products Found
-                </h2>
-                <p className="text-sm text-muted-foreground mb-6 max-w-xs leading-relaxed">
-                  Try adjusting your filters or search query to find what you're
-                  looking for.
+                <p className="mt-4 text-base font-medium">No products found</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Try fewer filters or a different search
                 </p>
-                <Button
-                  onClick={handleClearFilters}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl px-6 h-10 shadow-sm font-medium"
-                >
-                  Reset Filters
+                <Button onClick={handleClearFilters} className="mt-6 h-11 px-6 text-[15px]">
+                  Clear filters
                 </Button>
               </div>
             ) : (
+              // A refetch (new filter, sort, or page) dims the existing cards
+              // instead of swapping to skeletons: the customer just changed
+              // something and already knows what they are waiting for, so
+              // the old results are better context than empty grey boxes.
+              // Opacity only, 200ms ease-out — it has to resolve before the
+              // next click, and it survives prefers-reduced-motion as-is
+              // since that preference keeps opacity transitions and only
+              // strips movement.
               <div
+                aria-busy={isFetching}
                 className={cn(
-                  "grid gap-5",
+                  "grid gap-4 transition-opacity duration-200 ease-out",
+                  isFetching ? "opacity-50" : "opacity-100",
                   viewMode === "grid"
-                    ? "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
+                    ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
                     : "grid-cols-1"
                 )}
               >
@@ -782,8 +804,8 @@ export default function AllProducts() {
                   <MergedProductCard
                     key={product.id}
                     product={product}
-                    buttonText="Add to Cart"
-                    tags={product.isNewArrival ? "NEW" : undefined}
+                    layout={viewMode}
+                    tags={product.isNewArrival ? "New" : undefined}
                   />
                 ))}
               </div>

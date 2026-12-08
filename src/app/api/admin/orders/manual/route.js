@@ -1,156 +1,248 @@
-import { requireAuthenticatedUser } from "@/lib/authCheck";
-import { prisma } from "@/lib/prisma";
+import { revalidateTag } from "next/cache";
+import { randomBytes } from "crypto";
 import { NextResponse } from "next/server";
 
-import { v4 as uuidv4 } from "uuid";
+import { requireAuthenticatedUser } from "@/lib/authCheck";
+import { prisma } from "@/lib/prisma";
+import { getInvoiceWithOrderDetails } from "@/lib/ordershelper/orderhelper";
+import { generatePdfBuffer } from "@/lib/pdfgeneratehelper";
+import { sendInvoiceEmail } from "@/lib/otpinvoice";
+import { EMAIL_RE, normalizeEmail } from "@/lib/otp";
+import { cleanText } from "@/lib/sanitize";
+import { normalizeBdPhone } from "@/lib/address";
+import { orderNumber } from "@/lib/format";
+import { buildOrderItem, money, quantitiesByProduct } from "@/lib/order-status";
 
-export async function POST(req) {
+export const runtime = "nodejs";
+
+const MAX_LINES = 50;
+const MAX_QUANTITY = 999;
+
+class ManualOrderError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Validates the form and returns clean values, or throws ManualOrderError.
+function readInput(body) {
+  const customerEmail = normalizeEmail(body?.customerEmail);
+  const customerName = cleanText(body?.customerName, 100);
+  if (!EMAIL_RE.test(customerEmail)) throw new ManualOrderError("Enter a valid customer email.");
+  if (!customerName) throw new ManualOrderError("Customer name is required.");
+
+  const a = body?.shippingAddress || {};
+  const address = {
+    recipientName: customerName,
+    street: cleanText(a.street, 200),
+    city: cleanText(a.city, 60),
+    state: cleanText(a.state, 60) || null,
+    zipCode: cleanText(a.zipCode, 10) || null,
+    country: cleanText(a.country, 60) || "Bangladesh",
+    phoneNumber: normalizeBdPhone(a.phoneNumber).slice(0, 20) || null,
+  };
+  if (!address.street || !address.city) {
+    throw new ManualOrderError("Street and city are required for the delivery address.");
+  }
+
+  const lines = Array.isArray(body?.lineItems) ? body.lineItems : [];
+  if (lines.length === 0) throw new ManualOrderError("Add at least one product.");
+  if (lines.length > MAX_LINES) throw new ManualOrderError(`An order can have up to ${MAX_LINES} lines.`);
+
+  const lineItems = lines.map((line) => {
+    const quantity = Number(line?.quantity);
+    const price = Number(line?.price);
+    if (!line?.productId || typeof line.productId !== "string") {
+      throw new ManualOrderError("Every line needs a product.");
+    }
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
+      throw new ManualOrderError("Quantity must be a whole number of 1 or more.");
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new ManualOrderError("Price must be greater than 0.");
+    }
+    return { productId: line.productId, quantity, price: money(price) };
+  });
+
+  const deliveryFee = body?.deliveryFee === "" || body?.deliveryFee == null ? 0 : Number(body.deliveryFee);
+  if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+    throw new ManualOrderError("Delivery fee must be 0 or more.");
+  }
+
+  const paymentMethod = cleanText(body?.paymentMethod, 60);
+  if (!paymentMethod) throw new ManualOrderError("Choose a payment method.");
+
+  return { customerEmail, customerName, address, lineItems, deliveryFee: money(deliveryFee), paymentMethod };
+}
+
+// POST /api/admin/orders/manual — staff record a sale made outside the
+// website (shop counter, phone). Creates a paid, delivered order with an
+// invoice, takes the stock and emails the invoice.
+async function handlePOST(req) {
   try {
     const authCheck = await requireAuthenticatedUser(req);
-
     if (authCheck) return authCheck;
-    const body = await req.json();
-    const {
-      customerEmail,
-      customerName,
-      shippingAddress,
-      lineItems,
-      deliveryFee,
-      paymentMethod,
-    } = body;
 
-    let user = await prisma.user.findUnique({
-      where: { email: customerEmail },
-    });
+    const input = readInput(await req.json().catch(() => ({})));
 
-    if (!user) {
-      try {
-        user = await prisma.user.create({
-          data: {
-            email: customerEmail,
-            name: customerName,
-          },
-        });
-      } catch (error) {
-        if (error.code === "P2002") {
-          user = await prisma.user.findUnique({
-            where: { email: customerEmail },
-          });
-        } else {
-          throw error;
-        }
+    const [paymentMethod, products] = await Promise.all([
+      prisma.paymentMethod.findUnique({ where: { name: input.paymentMethod } }),
+      prisma.product.findMany({
+        where: { id: { in: input.lineItems.map((l) => l.productId) } },
+        omit: { buyingPrice: false },
+      }),
+    ]);
+    if (!paymentMethod) throw new ManualOrderError("The selected payment method no longer exists.");
+
+    const productById = new Map(products.map((p) => [p.id, p]));
+    for (const line of input.lineItems) {
+      if (!productById.has(line.productId)) {
+        throw new ManualOrderError("One of the selected products no longer exists.");
       }
     }
 
+    const stockNeeds = quantitiesByProduct(input.lineItems);
+    for (const [productId, quantity] of stockNeeds) {
+      const product = productById.get(productId);
+      if (product.stockAmount < quantity) {
+        throw new ManualOrderError(
+          `Only ${product.stockAmount} of "${product.name}" in stock. Update the stock first or lower the quantity.`,
+          409
+        );
+      }
+    }
+
+    const subtotal = money(input.lineItems.reduce((sum, l) => sum + l.quantity * l.price, 0));
+    const orderTotal = money(subtotal + input.deliveryFee);
+    const reference = randomBytes(5).toString("hex").toUpperCase();
+
     const newOrder = await prisma.$transaction(
       async (tx) => {
-        const lineItemsTotal = lineItems.reduce(
-          (sum, item) => sum + item.quantity * item.price,
-          0
-        );
-        const orderTotal = lineItemsTotal + parseFloat(deliveryFee || 0);
-        const newTransactionNumber = `T-${uuidv4()
-          .split("-")[0]
-          .toUpperCase()}`;
+        // The customer may not have an account yet. One is created without a
+        // password; they can claim it later through the normal sign-up.
+        const user = await tx.user.upsert({
+          where: { email: input.customerEmail },
+          update: {},
+          create: { email: input.customerEmail, name: input.customerName },
+        });
 
-        const createdOrder = await tx.order.create({
+        for (const [productId, quantity] of stockNeeds) {
+          const { count } = await tx.product.updateMany({
+            where: { id: productId, stockAmount: { gte: quantity } },
+            data: { stockAmount: { decrement: quantity }, totalSales: { increment: quantity } },
+          });
+          if (count === 0) {
+            throw new ManualOrderError(
+              `Not enough stock for "${productById.get(productId).name}".`,
+              409
+            );
+          }
+        }
+
+        const address = await tx.address.create({
+          data: { ...input.address, userId: user.id },
+        });
+
+        const order = await tx.order.create({
           data: {
-            user: { connect: { id: user.id } },
+            userId: user.id,
             status: "DELIVERED",
             isPaid: true,
-            paymentMethod: { connect: { name: paymentMethod } },
-            transactionNumber: newTransactionNumber,
-            orderTotal: orderTotal,
-            deliveryFee: parseFloat(deliveryFee || 0),
+            paymentMethodId: paymentMethod.id,
+            paymentMethodName: paymentMethod.name,
+            transactionNumber: `MANUAL_${reference}`,
+            orderTotal,
+            deliveryFee: input.deliveryFee,
             isInvoiceGenerated: true,
-            shippingAddress: {
-              create: {
-                user: { connect: { id: user.id } },
-                ...shippingAddress,
-              },
+            shippingAddressId: address.id,
+            shippingSnapshot: {
+              name: input.customerName,
+              phone: address.phoneNumber,
+              street: address.street,
+              city: address.city,
+              state: address.state,
+              zipCode: address.zipCode,
+              country: address.country,
             },
             items: {
-              createMany: {
-                data: lineItems.map((item) => ({
-                  productId: item.productId,
-                  productSnapshot: {
-                    name: item.productName,
-                    price: item.price,
-                  },
-                  quantity: item.quantity,
-                  pricePaid: item.price,
-                })),
-              },
+              create: input.lineItems.map((line) =>
+                buildOrderItem({
+                  product: productById.get(line.productId),
+                  quantity: line.quantity,
+                  price: line.price,
+                })
+              ),
             },
-            invoice: {
-              create: {
-                invoiceNumber: `INV-${newTransactionNumber}`,
-                invoiceUrl: `/invoices/${newTransactionNumber}.pdf`,
-              },
-            },
-          },
-          include: {
-            items: true,
-            invoice: true,
-            shippingAddress: true,
           },
         });
 
-        return createdOrder;
+        const invoice = await tx.invoice.create({
+          data: { orderId: order.id, invoiceNumber: `INV-${reference}`, invoiceUrl: "" },
+        });
+        await tx.invoice.update({
+          where: { id: invoice.id },
+          data: { invoiceUrl: `/api/admin/invoices/${invoice.id}/pdf` },
+        });
+
+        await tx.stockLedger.createMany({
+          data: Array.from(stockNeeds, ([productId, quantity]) => ({
+            productId,
+            type: "SALE",
+            quantity: -quantity,
+            note: `Manual order ${orderNumber(order.id)}`,
+          })),
+        });
+
+        return { ...order, invoice };
       },
-      { timeout: 10000 }
+      { timeout: 15000 }
     );
 
-    const sendEmailResponse = await fetch(
-      `${req.nextUrl.origin}/api/admin/invoices/${newOrder.invoice.id}/pdf`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      }
-    );
-
-    if (!sendEmailResponse.ok) {
-      const errorData = await sendEmailResponse.json();
-      return NextResponse.json(
-        {
-          error: `Invoice created, but email sending failed: ${errorData.error}`,
-        },
-        { status: 201 }
-      );
+    // Generate and email the invoice directly (an internal HTTP call would
+    // not carry the admin's session and would be rejected).
+    let emailFailed = false;
+    try {
+      const invoice = await getInvoiceWithOrderDetails(newOrder.invoice.id);
+      const pdfBuffer = await generatePdfBuffer(invoice);
+      const emailResult = await sendInvoiceEmail({
+        recipientEmail: invoice.order.user.email,
+        recipientName: invoice.order.user.name,
+        invoiceNumber: invoice.invoiceNumber,
+        orderId: invoice.order.id,
+        orderTotal: invoice.order.orderTotal,
+        pdfBuffer,
+      });
+      emailFailed = !emailResult?.success;
+    } catch (error) {
+      console.error("Manual order: invoice email failed", error);
+      emailFailed = true;
     }
 
     return NextResponse.json(
       {
-        message: "Invoice created successfully!",
+        message: emailFailed
+          ? "Order and invoice created, but the invoice email could not be sent."
+          : "Invoice created successfully!",
+        emailSent: !emailFailed,
         newOrder,
       },
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof ManualOrderError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("Error creating manual invoice:", error);
-    if (error.code === "P2003") {
-      return NextResponse.json(
-        {
-          error: `Foreign key constraint failed. Ensure all product IDs and payment method names exist: ${
-            error.meta?.field_name || ""
-          }.`,
-        },
-        { status: 400 }
-      );
-    }
-    if (error.code === "P2025") {
-      return NextResponse.json(
-        {
-          error: `Invalid data provided. Please ensure the payment method exists.`,
-        },
-        { status: 400 }
-      );
-    }
-    return NextResponse.json(
-      { error: "Internal Server Error: " + error.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
+}
+
+// Refresh cached storefront data after a successful change.
+export async function POST(...args) {
+  const response = await handlePOST(...args);
+  if (response?.ok) {
+    revalidateTag("products");
+  }
+  return response;
 }

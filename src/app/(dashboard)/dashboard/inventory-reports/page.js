@@ -11,7 +11,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Progress } from "@/components/ui/progress";
 import {
   Table,
   TableBody,
@@ -22,16 +21,13 @@ import {
 } from "@/components/ui/table";
 import {
   BarChart3,
-  ArrowLeft,
   Loader2,
   AlertCircle,
   TrendingUp,
-  Banknote,
   ShoppingCart,
   RefreshCw,
-  Package,
-  CheckCircle2,
 } from "lucide-react";
+import AdminPageHeader from "@/components/Admin/Dashboard/AdminPageHeader";
 
 const tk = (n) =>
   "৳" + Number(n || 0).toLocaleString("en-BD", { maximumFractionDigits: 0 });
@@ -41,21 +37,37 @@ const pct = (n) =>
 
 const NOW = new Date();
 
-function KPI({ label, value, sub, icon: Icon, color }) {
+// The current year and the four before it, so the list never goes stale.
+const YEAR_OPTIONS = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - 4 + i);
+
+const TABS = [
+  ["monthly", "Monthly"],
+  ["interest", "EMI profit"],
+];
+
+/* ── One figure from the year ────────────────────────────────── */
+function Total({ label, value, sub }) {
   return (
-    <div className="rounded-2xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-      <div className="flex items-start gap-3">
-        <div
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${color}`}
-        >
-          <Icon className="h-4 w-4" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-xs text-slate-500 dark:text-slate-400">{label}</p>
-          <p className="mt-0.5 text-xl font-black leading-tight">{value}</p>
-          {sub && <p className="mt-0.5 text-xs text-slate-400">{sub}</p>}
-        </div>
-      </div>
+    <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4">
+      <p className="truncate text-sm text-gray-500 dark:text-gray-400">{label}</p>
+      <p className="mt-1 text-xl font-semibold tabular-nums text-gray-900 dark:text-gray-100">{value}</p>
+      {sub && <p className="mt-1 text-xs tabular-nums text-gray-500 dark:text-gray-400">{sub}</p>}
+    </div>
+  );
+}
+
+/* ── A line of the EMI comparison ────────────────────────────── */
+function Line({ label, value, strong, gain }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 text-sm">
+      <span className={strong ? "text-gray-900 dark:text-gray-100" : "text-gray-500 dark:text-gray-400"}>{label}</span>
+      <span
+        className={`tabular-nums ${
+          gain ? "font-medium text-emerald-600" : strong ? "font-medium text-gray-900 dark:text-gray-100" : "text-gray-900 dark:text-gray-100"
+        }`}
+      >
+        {value}
+      </span>
     </div>
   );
 }
@@ -74,7 +86,7 @@ export default function ReportsPage() {
     try {
       const res = await fetch(`/api/admin/inventory/reports/monthly?year=${year}`);
       const result = await res.json();
-      if (!res.ok) throw new Error(result.error || "Failed to load report.");
+      if (!res.ok) throw new Error(result.error || "Could not load the report");
       setData(result);
     } catch (e) {
       setError(e.message);
@@ -83,17 +95,24 @@ export default function ReportsPage() {
     }
   }, [year]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const months = data?.months || [];
   const totals = data?.totals || {};
   const interest = data?.interestScenarios || [];
   const maxProfit = Math.max(...months.map((m) => m.profit), 1);
 
+  // The month the accent goes to, and the only coloured bar in the chart.
+  const bestMonth = months.reduce(
+    (best, m) => (!best || m.profit > best.profit ? m : best),
+    null
+  );
+  const monthLabel = (m) => `${m.monthName?.slice(0, 3)} ${m.year}`;
+
   const filteredInterest = interest
-    .filter((product) =>
-      product.scenarios.some((s) => s.tenure === parseInt(tenure))
-    )
+    .filter((product) => product.scenarios.some((s) => s.tenure === parseInt(tenure)))
     .map((product) => ({
       ...product,
       scenario10: product.scenarios.find(
@@ -104,638 +123,482 @@ export default function ReportsPage() {
       ),
     }));
 
+  // Every EMI figure on this page is judged against the cash sale, so the
+  // totals row is worked out the same way as each product card.
+  const sumScenario = (key) =>
+    filteredInterest.reduce(
+      (sum, p) => sum + (p[key]?.profitPerUnit || 0) * p.unitsSold,
+      0
+    );
+  const sumGain = (key) =>
+    filteredInterest.reduce((sum, p) => {
+      if (!p[key]) return sum;
+      const base = p.unitsSold > 0 ? p.baseProfit / p.unitsSold : 0;
+      return sum + (p[key].profitPerUnit - base) * p.unitsSold;
+    }, 0);
+
+  const monthWord = (n) => `${n || 0} ${n === 1 ? "month" : "months"}`;
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="space-y-6 p-4 sm:p-6">
+      <AdminPageHeader
+        title="Reports"
+        description="Profit by month, and what the same stock earns sold on EMI"
+        actions={
+          <>
+            <Select value={year} onValueChange={setYear}>
+              <SelectTrigger className="w-28" aria-label="Report year">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {YEAR_OPTIONS.map((item) => (
+                  <SelectItem key={item} value={String(item)}>
+                    {item}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={load}
+              disabled={loading}
+              aria-label="Reload the report"
+            >
+              <RefreshCw
+                className={`size-4 ${loading ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+            </Button>
+          </>
+        }
+      />
 
-      {/* ── Top nav bar ─────────────────────────────────────── */}
-      <div className="sticky top-0 z-10 border-b bg-white/90 backdrop-blur dark:border-slate-700 dark:bg-slate-900/90">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      {/* Two reports from the same year */}
+      <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700" role="tablist">
+        {TABS.map(([value, label]) => (
+          <button
+            key={value}
+            role="tab"
+            aria-selected={activeTab === value}
+            onClick={() => setActiveTab(value)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm transition-colors ${
+              activeTab === value
+                ? "border-primary font-medium text-primary"
+                : "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-900 hover:dark:text-gray-100"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-          {/* Row 1: title + controls */}
-          <div className="flex items-center justify-between gap-3 py-3">
-            <div className="flex items-center gap-2">
-              <Link href="/dashboard/inventory-sales">
-                <Button variant="ghost" size="sm" className="gap-1 px-2">
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Back</span>
-                </Button>
-              </Link>
+      {error && (
+        <Alert variant="destructive">
+          <AlertCircle className="size-4" aria-hidden="true" />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
 
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-600">
-                <BarChart3 className="h-4 w-4 text-white" />
-              </div>
+      {loading ? (
+        <div className="flex items-center justify-center py-32">
+          <Loader2 className="size-6 animate-spin text-gray-400 dark:text-gray-500" aria-hidden="true" />
+        </div>
+      ) : activeTab === "monthly" ? (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <Total label="Revenue" value={tk(totals.revenue)} sub={`across ${year}`} />
+            <Total label="Buy cost" value={tk(totals.cost)} sub="what the stock cost" />
+            <Total
+              label="Profit"
+              value={tk(totals.profit)}
+              sub={`${pct(totals.profitMargin)} on cost`}
+            />
+            <Total
+              label="Average month"
+              value={tk(totals.avgMonthlyProfit)}
+              sub={`over ${monthWord(totals.monthCount)}`}
+            />
+          </div>
 
-              <div>
-                <h1 className="text-base font-black leading-tight sm:text-lg">Reports</h1>
-                <p className="hidden text-xs text-slate-500 sm:block">
-                  Monthly breakdown + interest profit analysis
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <Select value={year} onValueChange={setYear}>
-                <SelectTrigger className="h-8 w-20 text-sm sm:w-24">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {[2023, 2024, 2025, 2026].map((item) => (
-                    <SelectItem key={item} value={String(item)}>{item}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          {months.length === 0 ? (
+            <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-4 py-20 text-center">
+              <BarChart3 className="mx-auto size-6 text-gray-400 dark:text-gray-500" aria-hidden="true" />
+              <p className="mt-3 text-sm text-gray-900 dark:text-gray-100">No sales recorded in {year}</p>
+              <Button asChild className="mt-4 gap-2">
+                <Link href="/dashboard/inventory-sales">
+                  <ShoppingCart className="size-4" aria-hidden="true" />
+                  Record a sale
+                </Link>
               </Button>
             </div>
-          </div>
-
-          {/* Tab bar */}
-          <div className="flex gap-1 border-b dark:border-slate-700">
-            {[
-              ["monthly", "Monthly Report"],
-              ["interest", "Interest Profit"],
-            ].map(([value, label]) => (
-              <button
-                key={value}
-                onClick={() => setActiveTab(value)}
-                className={`-mb-px border-b-2 px-3 py-2 text-sm font-semibold transition-colors sm:px-4 ${
-                  activeTab === value
-                    ? "border-violet-600 text-violet-700 dark:text-violet-400"
-                    : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* ── Main content ─────────────────────────────────────── */}
-      <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:space-y-5 sm:px-6 sm:py-6">
-
-        {error && (
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
-        {loading ? (
-          <div className="flex items-center justify-center py-32">
-            <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
-          </div>
-        ) : (
-          <>
-            {/* ══════════ MONTHLY TAB ══════════ */}
-            {activeTab === "monthly" && (
-              <div className="space-y-4 sm:space-y-5">
-
-                {/* KPIs — 2 cols mobile, 4 cols sm+ */}
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <KPI
-                    label="Total Revenue"
-                    value={tk(totals.revenue)}
-                    icon={Banknote}
-                    color="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400"
-                  />
-                  <KPI
-                    label="Total Buy Cost"
-                    value={tk(totals.cost)}
-                    icon={Package}
-                    color="bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400"
-                  />
-                  <KPI
-                    label="Total Profit"
-                    value={tk(totals.profit)}
-                    icon={TrendingUp}
-                    color="bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-400"
-                    sub={`Margin: ${pct(totals.profitMargin)}`}
-                  />
-                  <KPI
-                    label="Avg Monthly"
-                    value={tk(totals.avgMonthlyProfit)}
-                    icon={BarChart3}
-                    color="bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-400"
-                    sub={`${totals.monthCount || 0} months`}
-                  />
+          ) : (
+            <>
+              {/* Profit by month — the one chart on this page */}
+              <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">Profit by month</h2>
+                  {bestMonth && (
+                    <p className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                      Best month {monthLabel(bestMonth)} · {tk(bestMonth.profit)}
+                    </p>
+                  )}
                 </div>
 
-                {months.length === 0 ? (
-                  <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white py-20 text-center dark:border-slate-700 dark:bg-slate-900">
-                    <BarChart3 className="mx-auto mb-3 h-10 w-10 text-slate-300" />
-                    <p className="text-sm text-slate-500">No sales data for {year}.</p>
-                    <Link href="/dashboard/inventory-sales">
-                      <Button size="sm" className="mt-4 gap-2 bg-emerald-600 hover:bg-emerald-700">
-                        <ShoppingCart className="h-3.5 w-3.5" />
-                        Record Sales
-                      </Button>
-                    </Link>
-                  </div>
-                ) : (
-                  <>
-                    {/* Bar chart */}
-                    <div className="rounded-2xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900 sm:p-5">
-                      <p className="mb-4 text-sm font-bold text-slate-700 dark:text-slate-300">
-                        Monthly Profit — {year}
-                      </p>
-                      <div className="space-y-2.5">
-                        {months.map((month) => (
-                          <div key={`${month.year}-${month.month}`} className="flex items-center gap-2 sm:gap-3">
-                            <div className="w-16 shrink-0 text-right text-xs font-semibold text-slate-500 sm:w-20">
-                              {month.monthName?.slice(0, 3)} {month.year}
-                            </div>
-                            <div className="h-6 flex-1 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800 sm:h-7">
-                              <div
-                                className="flex h-full items-center rounded-lg bg-gradient-to-r from-violet-500 to-indigo-500 px-2 transition-all duration-500"
-                                style={{ width: `${Math.max(4, (month.profit / maxProfit) * 100)}%` }}
-                              >
-                                {month.profit > maxProfit * 0.2 && (
-                                  <span className="text-[10px] font-bold text-white">
-                                    {tk(month.profit)}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <div className="w-20 shrink-0 text-right text-xs font-bold text-emerald-600 dark:text-emerald-400 sm:w-24">
-                              {tk(month.profit)}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* ── Desktop table (hidden on mobile) */}
-                    <div className="hidden overflow-hidden rounded-2xl border bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900 md:block">
-                      <div className="overflow-x-auto">
-                        <Table>
-                          <TableHeader>
-                            <TableRow className="bg-slate-50 hover:bg-slate-50 dark:bg-slate-800/60">
-                              <TableHead>Month</TableHead>
-                              <TableHead className="text-right">Units Sold</TableHead>
-                              <TableHead className="text-right">Revenue</TableHead>
-                              <TableHead className="text-right">Buy Cost</TableHead>
-                              <TableHead className="text-right">Profit</TableHead>
-                              <TableHead className="text-right">Margin</TableHead>
-                              <TableHead style={{ width: "180px" }}>Profit Bar</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {months.map((month) => (
-                              <TableRow key={`${month.year}-${month.month}`}>
-                                <TableCell className="font-semibold">
-                                  {month.monthName} {month.year}
-                                </TableCell>
-                                <TableCell className="text-right">{month.units}</TableCell>
-                                <TableCell className="text-right font-medium">{tk(month.revenue)}</TableCell>
-                                <TableCell className="text-right text-amber-600 dark:text-amber-400">{tk(month.cost)}</TableCell>
-                                <TableCell className="text-right font-bold text-emerald-600 dark:text-emerald-400">{tk(month.profit)}</TableCell>
-                                <TableCell className="text-right">{pct(month.profitMargin)}</TableCell>
-                                <TableCell>
-                                  <Progress
-                                    value={maxProfit > 0 ? (month.profit / maxProfit) * 100 : 0}
-                                    className="h-2"
-                                  />
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                            <TableRow className="bg-slate-50 font-bold dark:bg-slate-800/60">
-                              <TableCell>TOTAL</TableCell>
-                              <TableCell className="text-right">{totals.units}</TableCell>
-                              <TableCell className="text-right">{tk(totals.revenue)}</TableCell>
-                              <TableCell className="text-right text-amber-600">{tk(totals.cost)}</TableCell>
-                              <TableCell className="text-right text-base text-emerald-600 dark:text-emerald-400">{tk(totals.profit)}</TableCell>
-                              <TableCell className="text-right">{pct(totals.profitMargin)}</TableCell>
-                              <TableCell />
-                            </TableRow>
-                          </TableBody>
-                        </Table>
-                      </div>
-                    </div>
-
-                    {/* ── Mobile month cards (hidden on md+) */}
-                    <div className="space-y-3 md:hidden">
-                      {months.map((month) => (
-                        <div
-                          key={`card-${month.year}-${month.month}`}
-                          className="rounded-2xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900"
-                        >
-                          <div className="mb-3 flex items-center justify-between">
-                            <p className="text-sm font-bold">
-                              {month.monthName} {month.year}
-                            </p>
-                            <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">
-                              {tk(month.profit)}
-                            </span>
-                          </div>
-
-                          {/* Mini progress bar */}
-                          <Progress
-                            value={maxProfit > 0 ? (month.profit / maxProfit) * 100 : 0}
-                            className="mb-3 h-1.5"
+                <div className="mt-5 space-y-3">
+                  {months.map((month) => {
+                    const isBest = bestMonth && month.month === bestMonth.month;
+                    return (
+                      <div
+                        key={`${month.year}-${month.month}`}
+                        className="flex items-center gap-4"
+                      >
+                        <div className="w-20 shrink-0 text-right text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                          {monthLabel(month)}
+                        </div>
+                        <div className="h-6 flex-1 overflow-hidden rounded bg-gray-100 dark:bg-gray-800">
+                          <div
+                            className={`h-full rounded ${isBest ? "bg-primary" : "bg-gray-300 dark:bg-gray-600"}`}
+                            style={{
+                              width: `${Math.max(2, (month.profit / maxProfit) * 100)}%`,
+                            }}
                           />
-
-                          <div className="grid grid-cols-3 gap-2 text-sm">
-                            {[
-                              ["Revenue", tk(month.revenue), "text-blue-600 dark:text-blue-400"],
-                              ["Buy Cost", tk(month.cost), "text-amber-600 dark:text-amber-400"],
-                              ["Units", `${month.units}`, "text-slate-700 dark:text-slate-300"],
-                              ["Transactions", month.sales?.length ?? "—", "text-slate-700 dark:text-slate-300"],
-                              ["Margin", pct(month.profitMargin), "text-emerald-600 dark:text-emerald-400"],
-                            ].map(([label, value, color]) => (
-                              <div key={label}>
-                                <p className="text-[10px] text-slate-400">{label}</p>
-                                <p className={`text-sm font-bold ${color}`}>{value}</p>
-                              </div>
-                            ))}
-                          </div>
                         </div>
-                      ))}
-
-                      {/* Mobile totals card */}
-                      <div className="rounded-2xl border bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
-                        <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-500">Totals</p>
-                        <div className="grid grid-cols-3 gap-2 text-sm">
-                          {[
-                            ["Revenue", tk(totals.revenue), "text-blue-600 dark:text-blue-400"],
-                            ["Buy Cost", tk(totals.cost), "text-amber-600 dark:text-amber-400"],
-                            ["Profit", tk(totals.profit), "text-emerald-600 dark:text-emerald-400"],
-                            ["Units", totals.units, "text-slate-700 dark:text-slate-300"],
-                            ["Margin", pct(totals.profitMargin), "text-emerald-600 dark:text-emerald-400"],
-                          ].map(([label, value, color]) => (
-                            <div key={label}>
-                              <p className="text-[10px] text-slate-400">{label}</p>
-                              <p className={`font-bold ${color}`}>{value}</p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* ══════════ INTEREST TAB ══════════ */}
-            {activeTab === "interest" && (
-              <div className="space-y-4 sm:space-y-5">
-
-                {/* Header card */}
-                <div className="rounded-2xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900 sm:p-5">
-                  <p className="mb-1 text-sm font-bold">EMI Interest Profit Calculator</p>
-                  <p className="mb-4 text-xs text-slate-500">
-                    If you sell on EMI at 10% or 20% annual interest — how much extra profit
-                    do you earn per product compared to direct cash sale?
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">Loan Tenure:</p>
-                    <div className="flex gap-2">
-                      {["3", "6"].map((item) => (
-                        <button
-                          key={item}
-                          onClick={() => setTenure(item)}
-                          className={`rounded-lg border px-4 py-1.5 text-sm font-bold transition-all ${
-                            tenure === item
-                              ? "border-violet-500 bg-violet-600 text-white"
-                              : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        <div
+                          className={`w-24 shrink-0 text-right text-sm tabular-nums ${
+                            isBest ? "font-medium text-gray-900 dark:text-gray-100" : "text-gray-500 dark:text-gray-400"
                           }`}
                         >
-                          {item}M
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                          {tk(month.profit)}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+              </div>
 
-                {filteredInterest.length === 0 ? (
-                  <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white py-20 text-center dark:border-slate-700 dark:bg-slate-900">
-                    <TrendingUp className="mx-auto mb-3 h-10 w-10 text-slate-300" />
-                    <p className="text-sm text-slate-500">No sales data. Record sales first.</p>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-
-                    {/* Legend — 3 cols always (they're short) */}
-                    <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                      {[
-                        {
-                          label: "Cash Sale",
-                          sub: "No interest",
-                          color: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-                        },
-                        {
-                          label: "10% Interest",
-                          sub: `${tenure}M EMI`,
-                          color: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
-                        },
-                        {
-                          label: "20% Interest",
-                          sub: `${tenure}M EMI`,
-                          color: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-                        },
-                      ].map(({ label, sub, color }) => (
-                        <div key={label} className={`rounded-xl p-2.5 text-center sm:p-3 ${color}`}>
-                          <p className="text-xs font-bold sm:text-sm">{label}</p>
-                          <p className="text-[10px] opacity-70">{sub}</p>
-                        </div>
-                      ))}
-                    </div>
-
-                    {filteredInterest.map((product) => {
-                      const baseProfitPerUnit =
-                        product.unitsSold > 0
-                          ? product.baseProfit / product.unitsSold
-                          : 0;
-                      const extra10 = product.scenario10
-                        ? product.scenario10.profitPerUnit - baseProfitPerUnit
-                        : 0;
-                      const extra20 = product.scenario20
-                        ? product.scenario20.profitPerUnit - baseProfitPerUnit
-                        : 0;
-
-                      return (
-                        <div
-                          key={product.productId}
-                          className="overflow-hidden rounded-2xl border bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900"
+              {/* The figures behind the chart */}
+              <div className="hidden overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 md:block">
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-50 hover:dark:bg-gray-800/60">
+                        <TableHead>Month</TableHead>
+                        <TableHead className="text-right">Units sold</TableHead>
+                        <TableHead className="text-right">Revenue</TableHead>
+                        <TableHead className="text-right">Buy cost</TableHead>
+                        <TableHead className="text-right">Profit</TableHead>
+                        <TableHead className="text-right">Margin</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {months.map((month) => (
+                        <TableRow
+                          key={`${month.year}-${month.month}`}
+                          className="hover:bg-gray-50/70 hover:dark:bg-gray-800/70"
                         >
-                          {/* Product header */}
-                          <div className="flex flex-wrap items-start justify-between gap-2 border-b bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/60 sm:px-5">
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-bold">{product.name}</p>
-                              <p className="text-xs text-slate-500">
-                                {product.unitsSold} sold · Buy: {tk(product.buyPrice)} · Sell: {tk(product.sellPrice)}
-                              </p>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <p className="text-[10px] text-slate-400">Base profit</p>
-                              <p className="font-black text-emerald-600 dark:text-emerald-400">
-                                {tk(product.baseProfit)}
-                              </p>
-                            </div>
-                          </div>
+                          <TableCell className="font-medium text-gray-900 dark:text-gray-100">
+                            {month.monthName} {month.year}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-gray-500 dark:text-gray-400">
+                            {month.units}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                            {tk(month.revenue)}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-gray-500 dark:text-gray-400">
+                            {tk(month.cost)}
+                          </TableCell>
+                          <TableCell className="text-right font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                            {tk(month.profit)}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-gray-500 dark:text-gray-400">
+                            {pct(month.profitMargin)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      <TableRow className="border-t-2 border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-50 hover:dark:bg-gray-800/60">
+                        <TableCell className="font-medium text-gray-900 dark:text-gray-100">Total</TableCell>
+                        <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                          {totals.units}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                          {tk(totals.revenue)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                          {tk(totals.cost)}
+                        </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                          {tk(totals.profit)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                          {pct(totals.profitMargin)}
+                        </TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
 
-                          {/* ── Desktop: 3-col divide layout */}
-                          <div className="hidden grid-cols-3 divide-x dark:divide-slate-700 md:grid">
-                            {/* Cash */}
-                            <div className="p-4">
-                              <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Cash Sale</p>
-                              <div className="space-y-2 text-sm">
-                                <div className="flex justify-between">
-                                  <span className="text-slate-500">Sell Price</span>
-                                  <span className="font-medium">{tk(product.sellPrice)}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                  <span className="text-slate-500">Buy Cost</span>
-                                  <span className="text-amber-600">{tk(product.buyPrice)}</span>
-                                </div>
-                                <div className="flex justify-between border-t pt-1 dark:border-slate-700">
-                                  <span className="font-semibold">Profit/unit</span>
-                                  <span className="font-bold text-emerald-600 dark:text-emerald-400">{tk(baseProfitPerUnit)}</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* 10% */}
-                            {product.scenario10 && (
-                              <div className="bg-emerald-50/40 p-4 dark:bg-emerald-950/10">
-                                <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400">
-                                  10% p.a. · {tenure}M
-                                </p>
-                                <div className="space-y-2 text-sm">
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">EMI/month</span>
-                                    <span className="font-medium">{tk(product.scenario10.emi)}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">Customer pays</span>
-                                    <span className="font-medium">{tk(product.scenario10.totalPay)}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">Interest earned</span>
-                                    <span className="font-semibold text-emerald-600">+{tk(product.scenario10.interest)}</span>
-                                  </div>
-                                  <div className="flex justify-between border-t pt-1 dark:border-slate-700">
-                                    <span className="font-semibold">Profit/unit</span>
-                                    <span className="font-bold text-emerald-600 dark:text-emerald-400">{tk(product.scenario10.profitPerUnit)}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">Extra vs cash</span>
-                                    <span className="font-bold text-emerald-700 dark:text-emerald-300">+{tk(extra10)}</span>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-
-                            {/* 20% */}
-                            {product.scenario20 && (
-                              <div className="bg-blue-50/40 p-4 dark:bg-blue-950/10">
-                                <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400">
-                                  20% p.a. · {tenure}M
-                                </p>
-                                <div className="space-y-2 text-sm">
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">EMI/month</span>
-                                    <span className="font-medium">{tk(product.scenario20.emi)}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">Customer pays</span>
-                                    <span className="font-medium">{tk(product.scenario20.totalPay)}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">Interest earned</span>
-                                    <span className="font-semibold text-blue-600">+{tk(product.scenario20.interest)}</span>
-                                  </div>
-                                  <div className="flex justify-between border-t pt-1 dark:border-slate-700">
-                                    <span className="font-semibold">Profit/unit</span>
-                                    <span className="font-bold text-blue-600 dark:text-blue-400">{tk(product.scenario20.profitPerUnit)}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span className="text-slate-500">Extra vs cash</span>
-                                    <span className="font-bold text-blue-700 dark:text-blue-300">+{tk(extra20)}</span>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* ── Mobile: stacked scenario cards */}
-                          <div className="divide-y dark:divide-slate-700 md:hidden">
-                            {/* Cash */}
-                            <div className="p-4">
-                              <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">Cash Sale</p>
-                              <div className="grid grid-cols-3 gap-2 text-sm">
-                                <div>
-                                  <p className="text-[10px] text-slate-400">Sell Price</p>
-                                  <p className="font-semibold">{tk(product.sellPrice)}</p>
-                                </div>
-                                <div>
-                                  <p className="text-[10px] text-slate-400">Buy Cost</p>
-                                  <p className="font-semibold text-amber-600">{tk(product.buyPrice)}</p>
-                                </div>
-                                <div>
-                                  <p className="text-[10px] text-slate-400">Profit/unit</p>
-                                  <p className="font-bold text-emerald-600 dark:text-emerald-400">{tk(baseProfitPerUnit)}</p>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* 10% scenario */}
-                            {product.scenario10 && (
-                              <div className="bg-emerald-50/40 p-4 dark:bg-emerald-950/10">
-                                <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400">
-                                  10% p.a. · {tenure}M EMI
-                                </p>
-                                <div className="grid grid-cols-3 gap-2 text-sm">
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">EMI/month</p>
-                                    <p className="font-semibold">{tk(product.scenario10.emi)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Total pays</p>
-                                    <p className="font-semibold">{tk(product.scenario10.totalPay)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Profit/unit</p>
-                                    <p className="font-bold text-emerald-600 dark:text-emerald-400">{tk(product.scenario10.profitPerUnit)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Interest</p>
-                                    <p className="font-semibold text-emerald-600">+{tk(product.scenario10.interest)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Extra vs cash</p>
-                                    <p className="font-bold text-emerald-700 dark:text-emerald-300">+{tk(extra10)}</p>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-
-                            {/* 20% scenario */}
-                            {product.scenario20 && (
-                              <div className="bg-blue-50/40 p-4 dark:bg-blue-950/10">
-                                <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400">
-                                  20% p.a. · {tenure}M EMI
-                                </p>
-                                <div className="grid grid-cols-3 gap-2 text-sm">
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">EMI/month</p>
-                                    <p className="font-semibold">{tk(product.scenario20.emi)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Total pays</p>
-                                    <p className="font-semibold">{tk(product.scenario20.totalPay)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Profit/unit</p>
-                                    <p className="font-bold text-blue-600 dark:text-blue-400">{tk(product.scenario20.profitPerUnit)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Interest</p>
-                                    <p className="font-semibold text-blue-600">+{tk(product.scenario20.interest)}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-[10px] text-slate-400">Extra vs cash</p>
-                                    <p className="font-bold text-blue-700 dark:text-blue-300">+{tk(extra20)}</p>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Footer totals */}
-                          <div className="border-t bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/40 sm:px-5">
-                            <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                              If ALL {product.unitsSold} units on EMI
-                            </p>
-                            <div className="grid grid-cols-3 gap-2 text-sm sm:gap-3">
-                              <div>
-                                <p className="text-[10px] text-slate-400">Cash Total</p>
-                                <p className="font-bold text-slate-700 dark:text-slate-300">{tk(product.baseProfit)}</p>
-                              </div>
-                              {product.scenario10 && (
-                                <div>
-                                  <p className="text-[10px] text-slate-400">10% Total</p>
-                                  <p className="font-bold text-emerald-600 dark:text-emerald-400">
-                                    {tk(product.scenario10.profitPerUnit * product.unitsSold)}
-                                  </p>
-                                </div>
-                              )}
-                              {product.scenario20 && (
-                                <div>
-                                  <p className="text-[10px] text-slate-400">20% Total</p>
-                                  <p className="font-bold text-blue-600 dark:text-blue-400">
-                                    {tk(product.scenario20.profitPerUnit * product.unitsSold)}
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {/* Overall summary */}
-                    <div className="rounded-2xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900 sm:p-5">
-                      <p className="mb-3 flex items-center gap-2 text-sm font-bold">
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                        Overall Profit Summary (all products)
+              {/* Phone: one card per month */}
+              <div className="space-y-3 md:hidden">
+                {months.map((month) => (
+                  <div
+                    key={`card-${month.year}-${month.month}`}
+                    className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4"
+                  >
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p className="font-medium text-gray-900 dark:text-gray-100">
+                        {month.monthName} {month.year}
                       </p>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
-                          <thead>
-                            <tr className="border-b dark:border-slate-700">
-                              <th className="py-2 text-left text-xs font-semibold text-slate-500">Scenario</th>
-                              <th className="py-2 text-right text-xs font-semibold text-slate-500">Total Profit</th>
-                              <th className="py-2 text-right text-xs font-semibold text-slate-500">Extra Interest</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr className="border-b dark:border-slate-700">
-                              <td className="py-2.5 font-medium">Cash Sale</td>
-                              <td className="text-right font-bold text-slate-700 dark:text-slate-300">{tk(totals.profit)}</td>
-                              <td className="text-right text-slate-400">—</td>
-                            </tr>
-                            <tr className="border-b dark:border-slate-700">
-                              <td className="py-2.5 font-medium">10% EMI · {tenure}M</td>
-                              <td className="text-right font-bold text-emerald-600 dark:text-emerald-400">
-                                {tk(filteredInterest.reduce((sum, p) =>
-                                  sum + (p.scenario10?.profitPerUnit || 0) * p.unitsSold, 0))}
-                              </td>
-                              <td className="text-right font-semibold text-emerald-600 dark:text-emerald-400">
-                                +{tk(filteredInterest.reduce((sum, p) => {
-                                  if (!p.scenario10) return sum;
-                                  const base = p.unitsSold > 0 ? p.baseProfit / p.unitsSold : 0;
-                                  return sum + (p.scenario10.profitPerUnit - base) * p.unitsSold;
-                                }, 0))}
-                              </td>
-                            </tr>
-                            <tr>
-                              <td className="py-2.5 font-medium">20% EMI · {tenure}M</td>
-                              <td className="text-right font-bold text-blue-600 dark:text-blue-400">
-                                {tk(filteredInterest.reduce((sum, p) =>
-                                  sum + (p.scenario20?.profitPerUnit || 0) * p.unitsSold, 0))}
-                              </td>
-                              <td className="text-right font-semibold text-blue-600 dark:text-blue-400">
-                                +{tk(filteredInterest.reduce((sum, p) => {
-                                  if (!p.scenario20) return sum;
-                                  const base = p.unitsSold > 0 ? p.baseProfit / p.unitsSold : 0;
-                                  return sum + (p.scenario20.profitPerUnit - base) * p.unitsSold;
-                                }, 0))}
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
+                      <span className="font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                        {tk(month.profit)}
+                      </span>
+                    </div>
+                    <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                      <div>
+                        <dt className="text-gray-500 dark:text-gray-400">Revenue</dt>
+                        <dd className="mt-1 tabular-nums text-gray-900 dark:text-gray-100">{tk(month.revenue)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-gray-500 dark:text-gray-400">Buy cost</dt>
+                        <dd className="mt-1 tabular-nums text-gray-900 dark:text-gray-100">{tk(month.cost)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-gray-500 dark:text-gray-400">Units sold</dt>
+                        <dd className="mt-1 tabular-nums text-gray-900 dark:text-gray-100">{month.units}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-gray-500 dark:text-gray-400">Margin</dt>
+                        <dd className="mt-1 tabular-nums text-gray-900 dark:text-gray-100">
+                          {pct(month.profitMargin)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                ))}
+
+                <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 p-4">
+                  <p className="font-medium text-gray-900 dark:text-gray-100">Total</p>
+                  <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                    <div>
+                      <dt className="text-gray-500 dark:text-gray-400">Revenue</dt>
+                      <dd className="mt-1 tabular-nums text-gray-900 dark:text-gray-100">{tk(totals.revenue)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-500 dark:text-gray-400">Buy cost</dt>
+                      <dd className="mt-1 tabular-nums text-gray-900 dark:text-gray-100">{tk(totals.cost)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-500 dark:text-gray-400">Profit</dt>
+                      <dd className="mt-1 font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                        {tk(totals.profit)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-gray-500 dark:text-gray-400">Margin</dt>
+                      <dd className="mt-1 tabular-nums text-gray-900 dark:text-gray-100">
+                        {pct(totals.profitMargin)}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5">
+            <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+              What EMI adds to each sale
+            </h2>
+            <p className="mt-1 max-w-prose text-sm text-gray-500 dark:text-gray-400">
+              The same stock sold at 10% or 20% flat interest instead of cash, and the
+              extra profit that earns per unit
+            </p>
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <span className="text-sm text-gray-500 dark:text-gray-400">Paid over</span>
+              <div className="flex gap-2">
+                {["3", "6"].map((item) => (
+                  <Button
+                    key={item}
+                    variant={tenure === item ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setTenure(item)}
+                    aria-pressed={tenure === item}
+                    className="tabular-nums"
+                  >
+                    {item} months
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {filteredInterest.length === 0 ? (
+            <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-4 py-20 text-center">
+              <TrendingUp className="mx-auto size-6 text-gray-400 dark:text-gray-500" aria-hidden="true" />
+              <p className="mt-3 text-sm text-gray-900 dark:text-gray-100">No sales to compare yet</p>
+              <Button asChild className="mt-4 gap-2">
+                <Link href="/dashboard/inventory-sales">
+                  <ShoppingCart className="size-4" aria-hidden="true" />
+                  Record a sale
+                </Link>
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredInterest.map((product) => {
+                const basePerUnit =
+                  product.unitsSold > 0 ? product.baseProfit / product.unitsSold : 0;
+                const extra10 = product.scenario10
+                  ? product.scenario10.profitPerUnit - basePerUnit
+                  : 0;
+                const extra20 = product.scenario20
+                  ? product.scenario20.profitPerUnit - basePerUnit
+                  : 0;
+
+                return (
+                  <div
+                    key={product.productId}
+                    className="overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/60 px-5 py-4">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-gray-900 dark:text-gray-100">{product.name}</p>
+                        <p className="text-sm tabular-nums text-gray-500 dark:text-gray-400">
+                          {product.unitsSold} sold · buy {tk(product.buyPrice)} · sell{" "}
+                          {tk(product.sellPrice)}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm text-gray-500 dark:text-gray-400">Profit on cash</p>
+                        <p className="font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                          {tk(product.baseProfit)}
+                        </p>
                       </div>
                     </div>
+
+                    <div className="grid divide-y divide-gray-100 dark:divide-gray-800 md:grid-cols-3 md:divide-x md:divide-y-0">
+                      <div className="space-y-3 p-5">
+                        <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Cash</p>
+                        <Line label="Sell price" value={tk(product.sellPrice)} />
+                        <Line label="Buy cost" value={tk(product.buyPrice)} />
+                        <div className="border-t border-gray-100 dark:border-gray-800 pt-3">
+                          <Line label="Profit per unit" value={tk(basePerUnit)} strong />
+                        </div>
+                      </div>
+
+                      {product.scenario10 && (
+                        <div className="space-y-3 p-5">
+                          <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                            10% flat · {tenure} months
+                          </p>
+                          <Line label="Per month" value={tk(product.scenario10.emi)} />
+                          <Line
+                            label="Customer pays"
+                            value={tk(product.scenario10.totalPay)}
+                          />
+                          <Line
+                            label="Interest earned"
+                            value={tk(product.scenario10.interest)}
+                          />
+                          <div className="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3">
+                            <Line
+                              label="Profit per unit"
+                              value={tk(product.scenario10.profitPerUnit)}
+                              strong
+                            />
+                            <Line label="Extra vs cash" value={`+${tk(extra10)}`} gain />
+                          </div>
+                        </div>
+                      )}
+
+                      {product.scenario20 && (
+                        <div className="space-y-3 p-5">
+                          <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                            20% flat · {tenure} months
+                          </p>
+                          <Line label="Per month" value={tk(product.scenario20.emi)} />
+                          <Line
+                            label="Customer pays"
+                            value={tk(product.scenario20.totalPay)}
+                          />
+                          <Line
+                            label="Interest earned"
+                            value={tk(product.scenario20.interest)}
+                          />
+                          <div className="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3">
+                            <Line
+                              label="Profit per unit"
+                              value={tk(product.scenario20.profitPerUnit)}
+                              strong
+                            />
+                            <Line label="Extra vs cash" value={`+${tk(extra20)}`} gain />
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
+                );
+              })}
+
+              {/* Every product together */}
+              <div className="overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900">
+                <div className="border-b border-gray-100 dark:border-gray-800 px-5 py-4">
+                  <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    All products together
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-50 hover:dark:bg-gray-800/60">
+                        <TableHead>Sold as</TableHead>
+                        <TableHead className="text-right">Total profit</TableHead>
+                        <TableHead className="text-right">Extra vs cash</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      <TableRow className="hover:bg-gray-50/70 hover:dark:bg-gray-800/70">
+                        <TableCell className="font-medium text-gray-900 dark:text-gray-100">Cash</TableCell>
+                        <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                          {tk(totals.profit)}
+                        </TableCell>
+                        <TableCell className="text-right text-gray-400 dark:text-gray-500">—</TableCell>
+                      </TableRow>
+                      <TableRow className="hover:bg-gray-50/70 hover:dark:bg-gray-800/70">
+                        <TableCell className="font-medium text-gray-900 dark:text-gray-100">
+                          10% flat · {tenure} months
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                          {tk(sumScenario("scenario10"))}
+                        </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums text-emerald-600">
+                          +{tk(sumGain("scenario10"))}
+                        </TableCell>
+                      </TableRow>
+                      <TableRow className="hover:bg-gray-50/70 hover:dark:bg-gray-800/70">
+                        <TableCell className="font-medium text-gray-900 dark:text-gray-100">
+                          20% flat · {tenure} months
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums text-gray-900 dark:text-gray-100">
+                          {tk(sumScenario("scenario20"))}
+                        </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums text-emerald-600">
+                          +{tk(sumGain("scenario20"))}
+                        </TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </div>
               </div>
-            )}
-          </>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

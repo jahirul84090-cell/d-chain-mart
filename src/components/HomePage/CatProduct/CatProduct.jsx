@@ -1,76 +1,36 @@
 import React from "react";
 import ShowNewArrivals from "../NewArrivals/ShowNewArrivals";
-import { Button } from "@/components/ui/button";
+import { getFeaturedCategoryWithProducts, safely } from "@/lib/storefront";
 
-const getCatProduct = async () => {
-  try {
-    const res = await fetch(
-      `${process.env.BASE_URL}/api/admin/categories/categoryproduct`,
-      {
-        cache: "no-store",
-      }
-    );
+const getCatProduct = () => safely(getFeaturedCategoryWithProducts(), null);
 
-    if (!res.ok) return null;
-
-    const data = await res.json();
-
-    return data.category || null;
-  } catch (error) {
-    return null;
-  }
-};
-
+// Homepage block for one featured category. If there is nothing to show
+// (no category yet, or the query failed) the section is simply left out;
+// visitors never see an error message here.
 const CatProduct = async () => {
   const data = await getCatProduct();
 
-  if (
-    !data ||
-    typeof data.name === "undefined" ||
-    typeof data.products === "undefined"
-  ) {
-    return (
-      <section className="py-8 text-center text-gray-500">
-        Could not load category products.
-      </section>
-    );
+  if (!data?.name || !Array.isArray(data.products) || data.products.length === 0) {
+    return null;
   }
 
-  const { name, products: p } = data;
+  const { name, slug, products } = data;
 
-  const productsWithCategory = p.map((product) => ({
+  const productsWithCategory = products.map((product) => ({
     ...product,
-    category: {
-      name: name,
-    },
+    category: { name },
   }));
 
   return (
-    <>
-      <section className="py-8">
-        <div className="container mx-auto ">
-          <div className="grid grid-cols-12 gap-8 items-center">
-            <div className="col-span-12 lg:col-span-3 space-y-3 ">
-              <h2 className="text-3xl font-extrabold   uppercase tracking-wider leading-none">
-                {name}
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400">
-                Explore our featured products in this category.
-              </p>
-              <Button className="py-3  px-4 bg-black cursor-pointer text-white transition duration-150 rounded-md font-semibold">
-                VIEW ALL PRODUCTS
-              </Button>
-            </div>
-            <div className="col-span-12 lg:col-span-9">
-              <ShowNewArrivals
-                products={productsWithCategory}
-                isHeading={false}
-              />
-            </div>
-          </div>
-        </div>
-      </section>
-    </>
+    <section aria-label={name}>
+      <ShowNewArrivals
+        products={productsWithCategory}
+        isHeading={true}
+        title={name}
+        subtitle="Popular picks from this category."
+        href={`/category/${slug}`}
+      />
+    </section>
   );
 };
 

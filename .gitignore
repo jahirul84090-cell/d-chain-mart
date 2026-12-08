@@ -73,4 +73,4 @@ temp/
 # package manager lock files (optional)
 # package-lock.json
 # yarn.lock
-# pnpm-lock.yaml
+# pnpm-lock.yaml.test-build

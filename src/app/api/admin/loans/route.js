@@ -27,8 +27,17 @@
 
 import { NextResponse }   from "next/server";
 import { getCurrentUser } from "@/lib/user";
+import { DISBURSED_STATUSES } from "@/lib/loan-plans";
 import { prisma }         from "@/lib/prisma";
-import { isAdminUser }    from "@/lib/loan-utils";
+import { collectedTotal, isAdminUser } from "@/lib/loan-utils";
+import { markOverdueInstallments, toStaffLoan } from "@/lib/loan-service";
+
+const LOAN_STATUSES = [
+  "PENDING", "REVIEWING", "APPROVED", "REJECTED",
+  "DOWN_PAYMENT_PENDING", "ACTIVE", "COMPLETED", "CANCELLED",
+];
+// Only sort on known columns; anything else would make Prisma throw.
+const SORTABLE = ["appliedAt", "approvedAt", "loanAmount", "totalPayable", "monthlyEmi", "status", "productPrice"];
 
 // ─── GET /api/admin/loans ─────────────────────────────────────────────────────
 
@@ -40,13 +49,17 @@ export async function GET(req) {
       return NextResponse.json({ error: "Forbidden." }, { status: 403 });
 
     const { searchParams } = new URL(req.url);
-    const status    = searchParams.get("status")    || "ALL";
-    const search    = searchParams.get("search")    || "";
-    const page      = Math.max(1, parseInt(searchParams.get("page")  || "1"));
-    const limit     = Math.min(50, parseInt(searchParams.get("limit") || "20"));
-    const sortBy    = searchParams.get("sortBy")    || "appliedAt";
-    const sortOrder = searchParams.get("sortOrder") || "desc";
+    const requested = searchParams.get("status") || "ALL";
+    const status    = LOAN_STATUSES.includes(requested) ? requested : "ALL";
+    const search    = (searchParams.get("search") || "").trim().slice(0, 100);
+    const page      = Math.max(1, parseInt(searchParams.get("page")) || 1);
+    const limit     = Math.min(50, Math.max(1, parseInt(searchParams.get("limit")) || 20));
+    const sortBy    = SORTABLE.includes(searchParams.get("sortBy")) ? searchParams.get("sortBy") : "appliedAt";
+    const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
     const skip      = (page - 1) * limit;
+
+    // Keeps the overdue counts on the list current between daily job runs.
+    await markOverdueInstallments();
 
     // ── Where clause ──
     const where = {
@@ -56,7 +69,9 @@ export async function GET(req) {
             OR: [
               { user:    { name:  { contains: search } } },
               { user:    { email: { contains: search } } },
-              { nidNumber:         { contains: search } },
+              // The full NID is encrypted, so it is searched by its last 4 digits.
+              ...(/^\d{4}$/.test(search) ? [{ nidLast4: search }] : []),
+              { applicantName:     { contains: search } },
               { product: { name:   { contains: search } } },
             ],
           }
@@ -64,7 +79,7 @@ export async function GET(req) {
     };
 
     // ── Parallel queries ──
-    const [loans, total, rawStats, globalPayments] = await Promise.all([
+    const [loans, total, rawStats, globalPayments, globalRefunds] = await Promise.all([
       // Paginated loan list
       prisma.loanApplication.findMany({
         where,
@@ -82,7 +97,7 @@ export async function GET(req) {
           },
           payments: {
             where:  { status: "SUCCESS" },
-            select: { amount: true },
+            select: { amount: true, status: true, paymentType: true },
           },
           _count: { select: { payments: true, documents: true } },
         },
@@ -100,20 +115,26 @@ export async function GET(req) {
 
       // Global total collected from all SUCCESS payments
       prisma.loanPayment.aggregate({
-        where:  { status: "SUCCESS" },
+        where:  { status: "SUCCESS", paymentType: { not: "REFUND" } },
+        _sum:   { amount: true },
+      }),
+
+      // Refunds are taken off the collected total
+      prisma.loanPayment.aggregate({
+        where:  { status: "SUCCESS", paymentType: "REFUND" },
         _sum:   { amount: true },
       }),
     ]);
 
     // ── Attach totalCollected to each loan ──
     const loansWithCollected = loans.map((l) => {
-      const totalCollected = (l.payments || []).reduce((sum, p) => sum + p.amount, 0);
+      const totalCollected = collectedTotal(l.payments || []);
       const totalOutstanding = (l.installments || []).reduce(
         (sum, i) => sum + (i.remainingAmount || 0),
         0
       );
       // Remove raw payments array from response (already aggregated)
-      const { payments: _p, ...rest } = l;
+      const { payments: _p, ...rest } = toStaffLoan(l);
       return {
         ...rest,
         totalCollected:   parseFloat(totalCollected.toFixed(2)),
@@ -132,8 +153,12 @@ export async function GET(req) {
     }
 
     // ── Global financial summary ──
-    const totalDisbursed  = rawStats.reduce((a, s) => a + (s._sum.loanAmount || 0), 0);
-    const totalCollectedGlobal = globalPayments._sum.amount || 0;
+    // Only loans that were approved count as disbursed.
+    const totalDisbursed  = rawStats
+      .filter((s) => DISBURSED_STATUSES.includes(s.status))
+      .reduce((a, s) => a + (s._sum.loanAmount || 0), 0);
+    const totalCollectedGlobal =
+      (globalPayments._sum.amount || 0) - (globalRefunds._sum.amount || 0);
 
     stats._global = {
       totalDisbursed:   parseFloat(totalDisbursed.toFixed(2)),

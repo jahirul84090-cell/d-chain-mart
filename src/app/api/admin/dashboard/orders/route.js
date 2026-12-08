@@ -1,78 +1,50 @@
 import { requireAuthenticatedUser } from "@/lib/authCheck";
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
+import { getRevenue } from "@/lib/revenue";
 
+const PERIOD_DAYS = { day: 1, week: 7, month: 30 };
+
+// GET /api/admin/dashboard/orders?period=day|week|month
+// Uses the same revenue rule as the dashboard summary (see src/lib/revenue.js).
 export async function GET(request) {
   const authCheck = await requireAuthenticatedUser(request);
 
   if (authCheck) return authCheck;
   try {
     const { searchParams } = new URL(request.url);
-    const period = searchParams.get("period");
+    const days = PERIOD_DAYS[searchParams.get("period")] || 7;
+    const startDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    const inPeriod = { createdAt: { gte: startDate } };
 
-    let startDate;
-    const now = new Date();
-
-    switch (period) {
-      case "day":
-        startDate = new Date(now.setDate(now.getDate() - 1));
-        break;
-      case "week":
-        startDate = new Date(now.setDate(now.getDate() - 7));
-        break;
-      case "month":
-        startDate = new Date(now.setMonth(now.getMonth() - 1));
-        break;
-      default:
-        // Default to a week if no period is specified
-        startDate = new Date(now.setDate(now.getDate() - 7));
-        break;
-    }
-
-    // Prisma query to get orders and related user data within the specified time period
-    const orders = await prisma.order.findMany({
-      where: {
-        createdAt: {
-          gte: startDate,
+    const [orders, paid, totalOrders] = await Promise.all([
+      prisma.order.findMany({
+        where: inPeriod,
+        include: {
+          user: { select: { name: true, email: true } },
+          items: { select: { id: true, quantity: true, pricePaid: true, productSnapshot: true } },
         },
-      },
-      include: {
-        user: {
-          select: {
-            name: true,
-            email: true,
-          },
-        },
-        items: true,
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-    });
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+      getRevenue(inPeriod.createdAt),
+      prisma.order.count({ where: inPeriod }),
+    ]);
 
-    // You can now aggregate this data for your metrics
-    const totalRevenue = orders.reduce(
-      (sum, order) => sum + order.orderTotal,
-      0
-    );
-    const totalOrders = orders.length;
-    const averageOrderValue = totalOrders > 0 ? totalRevenue / totalOrders : 0;
+    const { totalRevenue, orderRevenue, emiRevenue, paidOrders } = paid;
 
     return NextResponse.json({
       orders,
       metrics: {
         totalRevenue,
         totalOrders,
-        averageOrderValue,
+        orderRevenue,
+        emiRevenue,
+        averageOrderValue: paidOrders > 0 ? orderRevenue / paidOrders : 0,
       },
     });
   } catch (error) {
     console.error("API error:", error);
-    return NextResponse.json(
-      { error: "Failed to fetch orders." },
-      { status: 500 }
-    );
-  } finally {
-    await prisma.$disconnect();
+    return NextResponse.json({ error: "Failed to fetch orders." }, { status: 500 });
   }
 }

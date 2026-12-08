@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/user";
+import { requireStaff } from "@/lib/authCheck";
 import { prisma } from "@/lib/prisma";
+import { LOAN_PLAN_RATES, LOAN_TENURES } from "@/lib/loan-plans";
+
+const SCENARIO_RATES = [...new Set(Object.values(LOAN_PLAN_RATES))];
 
 const MONTH_NAMES = [
   "",
@@ -18,33 +21,25 @@ const MONTH_NAMES = [
   "December",
 ];
 
-function calcEmi(loan, annualPct, months) {
-  const monthlyRate = annualPct / 100 / 12;
-
-  if (monthlyRate === 0) {
-    return loan / months;
-  }
-
-  return (
-    (loan * monthlyRate * Math.pow(1 + monthlyRate, months)) /
-    (Math.pow(1 + monthlyRate, months) - 1)
-  );
+// Same rule as real EMI sales: flat interest on the full price
+// (see LOAN_PLAN_RATES in src/lib/loan-plans.js).
+function flatPlan(price, ratePct, months) {
+  const interest = price * (ratePct / 100);
+  const totalPay = price + interest;
+  return { emi: totalPay / months, totalPay, interest };
 }
 
 export async function GET(req) {
   try {
-    const current = await getCurrentUser();
-
-    if (!current) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-    }
+    // Shop inventory is internal business data: staff only.
+    const { user: current, response } = await requireStaff();
+    if (response) return response;
 
     const { searchParams } = new URL(req.url);
     const yearParam = searchParams.get("year");
 
     const sales = await prisma.inventorySale.findMany({
       where: {
-        ownerId: current.id,
         ...(yearParam ? { year: Number.parseInt(yearParam, 10) } : {}),
       },
       include: {
@@ -144,15 +139,14 @@ export async function GET(req) {
     }
 
     const interestScenarios = Object.values(productStats).map((product) => {
-      const scenarios = [
-        { rate: 10, tenure: 3 },
-        { rate: 10, tenure: 6 },
-        { rate: 20, tenure: 3 },
-        { rate: 20, tenure: 6 },
-      ].map(({ rate, tenure }) => {
-        const emi = calcEmi(product.sellPrice, rate, tenure);
-        const totalPay = Number((emi * tenure).toFixed(2));
-        const interest = Number((totalPay - product.sellPrice).toFixed(2));
+      // What-if comparison shown on the report: each flat rate for each plan
+      // length, calculated the same way as real EMI sales.
+      const scenarios = SCENARIO_RATES.flatMap((rate) =>
+        LOAN_TENURES.map((tenure) => ({ rate, tenure }))
+      ).map(({ rate, tenure }) => {
+        const plan = flatPlan(product.sellPrice, rate, tenure);
+        const totalPay = Number(plan.totalPay.toFixed(2));
+        const interest = Number(plan.interest.toFixed(2));
 
         const baseProfitPerUnit =
           product.unitsSold > 0 ? product.baseProfit / product.unitsSold : 0;
@@ -162,7 +156,7 @@ export async function GET(req) {
         return {
           rate,
           tenure,
-          emi: Number(emi.toFixed(2)),
+          emi: Number(plan.emi.toFixed(2)),
           totalPay,
           interest,
           profitPerUnit,

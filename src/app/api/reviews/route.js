@@ -3,16 +3,46 @@
 import { prisma } from "@/lib/prisma";
 import ImageKit from "imagekit";
 import { NextResponse } from "next/server";
+import { requireAuthenticatedUser } from "@/lib/authCheck";
+import { getCurrentUser } from "@/lib/user";
+import { detectImageType } from "@/lib/image-file";
+import { cleanText } from "@/lib/sanitize";
+import { limitRequest } from "@/lib/rate-limit";
+
+export const runtime = "nodejs";
+
+const MAX_REVIEW_LENGTH = 2000;
+const MAX_TITLE_LENGTH = 100;
 
 export async function POST(request) {
   try {
+    const current = await getCurrentUser();
+    if (!current) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const limited = limitRequest(request, "review", {
+      key: current.id,
+      limit: 10,
+      windowMs: 60 * 60 * 1000,
+    });
+    if (limited) return limited;
+
     const formData = await request.formData();
-    const reviewText = formData.get("reviewText");
-    const title = formData.get("title");
+    const rawText = String(formData.get("reviewText") ?? "").trim();
+    if (rawText.length > MAX_REVIEW_LENGTH) {
+      return NextResponse.json(
+        { error: `Your review is too long. Please keep it under ${MAX_REVIEW_LENGTH} characters.` },
+        { status: 400 }
+      );
+    }
+    const reviewText = cleanText(rawText, MAX_REVIEW_LENGTH);
+    const title = cleanText(formData.get("title"), MAX_TITLE_LENGTH);
     const rating = parseInt(formData.get("rating"));
-    const productId = formData.get("productId");
-    const userId = formData.get("userId");
-    const files = formData.getAll("images");
+    const productId = String(formData.get("productId") ?? "");
+    // Always review as the signed-in user, never a client-supplied id.
+    const userId = current.id;
+    const files = formData.getAll("images").filter((f) => f && typeof f !== "string");
 
     // Validate input
     if (!reviewText && files.length === 0) {
@@ -21,10 +51,47 @@ export async function POST(request) {
         { status: 400 }
       );
     }
-    if (!productId || !userId) {
+    if (!productId) {
       return NextResponse.json(
-        { error: "Product ID and User ID are required" },
+        { error: "Product ID is required" },
         { status: 400 }
+      );
+    }
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return NextResponse.json(
+        { error: "Rating must be between 1 and 5" },
+        { status: 400 }
+      );
+    }
+
+    // Only customers with a delivered, paid order for this product may review it.
+    const [purchase, existingReview] = await Promise.all([
+      prisma.order.findFirst({
+        where: {
+          userId,
+          status: "DELIVERED",
+          isPaid: true,
+          items: { some: { productId } },
+        },
+        select: { id: true },
+      }),
+      prisma.review.findFirst({
+        where: { productId, userId },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!purchase) {
+      return NextResponse.json(
+        { error: "You can only review products you have purchased." },
+        { status: 403 }
+      );
+    }
+    if (existingReview) {
+      return NextResponse.json(
+        { error: "You have already reviewed this product." },
+        { status: 409 }
       );
     }
 
@@ -37,26 +104,25 @@ export async function POST(request) {
       );
     }
 
-    // Validate file types and sizes
-    const validTypes = ["image/jpeg", "image/png", "image/jpg"];
+    // Validate file sizes and real file types (from the bytes, not the name).
     const maxSize = 10 * 1024 * 1024; // 10MB
+    const prepared = [];
     for (const file of files) {
-      if (!validTypes.includes(file.type)) {
-        return NextResponse.json(
-          {
-            error: `File type not allowed: ${file.name}. Only JPG, PNG, and JPEG files are supported.`,
-          },
-          { status: 400 }
-        );
-      }
       if (file.size > maxSize) {
         return NextResponse.json(
-          {
-            error: `File size too large: ${file.name}. Each file must be under 10MB.`,
-          },
+          { error: "File size too large. Each image must be under 10MB." },
           { status: 400 }
         );
       }
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const type = detectImageType(buffer);
+      if (!type) {
+        return NextResponse.json(
+          { error: "File type not allowed. Only JPG, PNG and WebP images are supported." },
+          { status: 400 }
+        );
+      }
+      prepared.push({ buffer, ext: type.ext });
     }
 
     // Initialize ImageKit
@@ -68,14 +134,12 @@ export async function POST(request) {
 
     // Upload files to ImageKit
     const uploadedImages = [];
-    for (const file of files) {
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
+    for (const [index, item] of prepared.entries()) {
       const uploadResponse = await imagekit.upload({
-        file: buffer,
-        fileName: file.name,
+        file: item.buffer,
+        fileName: `review-${productId.slice(0, 8)}-${index + 1}.${item.ext}`,
         folder: "/reviews",
+        useUniqueFileName: true,
       });
 
       uploadedImages.push({
@@ -102,20 +166,27 @@ export async function POST(request) {
       { status: 201 }
     );
   } catch (error) {
+    if (error?.code === "P2002") {
+      return NextResponse.json(
+        { error: "You have already reviewed this product." },
+        { status: 409 }
+      );
+    }
     console.error("Error submitting review:", error);
     return NextResponse.json(
-      { error: "Failed to submit review: " + error.message },
+      { error: "Failed to submit review" },
       { status: 500 }
     );
-  } finally {
-    await prisma.$disconnect();
   }
 }
 
 export async function GET(request) {
+  const authCheck = await requireAuthenticatedUser(request);
+
+  if (authCheck) return authCheck;
   const { searchParams } = new URL(request.url);
-  const page = parseInt(searchParams.get("page")) || 1;
-  const limit = parseInt(searchParams.get("limit")) || 10;
+  const page = Math.max(1, parseInt(searchParams.get("page")) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit")) || 10));
   const filter = searchParams.get("filter");
   const email = searchParams.get("email");
 

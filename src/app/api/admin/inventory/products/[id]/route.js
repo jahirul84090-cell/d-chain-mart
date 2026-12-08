@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/user";
+import { requireStaff } from "@/lib/authCheck";
 import { prisma } from "@/lib/prisma";
 
-async function getOwnedProduct(id, userId) {
+// Inventory is shared by all staff, so any staff member may manage a product.
+async function getOwnedProduct(id) {
   const product = await prisma.inventoryProduct.findUnique({
     where: { id },
   });
@@ -11,29 +12,24 @@ async function getOwnedProduct(id, userId) {
     return { error: "Product not found.", status: 404 };
   }
 
-  if (product.ownerId !== userId) {
-    return { error: "Forbidden.", status: 403 };
-  }
-
   return { product };
 }
 
 export async function GET(req, { params }) {
   try {
-    const current = await getCurrentUser();
+    // Shop inventory is internal business data: staff only.
+    const { user: current, response } = await requireStaff();
+    if (response) return response;
 
-    if (!current) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-    }
-
-    const { error, status } = await getOwnedProduct(params.id, current.id);
+    const { id } = await params;
+    const { error, status } = await getOwnedProduct(id);
 
     if (error) {
       return NextResponse.json({ error }, { status });
     }
 
     const product = await prisma.inventoryProduct.findUnique({
-      where: { id: params.id },
+      where: { id: id },
       include: {
         sales: {
           orderBy: { createdAt: "desc" },
@@ -81,21 +77,24 @@ export async function GET(req, { params }) {
 
 export async function PATCH(req, { params }) {
   try {
-    const current = await getCurrentUser();
+    // Shop inventory is internal business data: staff only.
+    const { user: current, response } = await requireStaff();
+    if (response) return response;
 
-    if (!current) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-    }
-
-    const owned = await getOwnedProduct(params.id, current.id);
+    const { id } = await params;
+    const owned = await getOwnedProduct(id);
 
     if (owned.error) {
       return NextResponse.json({ error: owned.error }, { status: owned.status });
     }
 
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
 
-    const { brandName, model, variant, buyPrice, sellPrice, stock, isActive } = body;
+    const { buyPrice, sellPrice, stock, isActive } = body;
+    const text = (value) => (value === undefined ? undefined : String(value ?? "").trim().slice(0, 100));
+    const brandName = text(body.brandName);
+    const model = text(body.model);
+    const variant = text(body.variant);
 
     const data = {};
 
@@ -169,7 +168,7 @@ export async function PATCH(req, { params }) {
     }
 
     const updated = await prisma.inventoryProduct.update({
-      where: { id: params.id },
+      where: { id: id },
       data,
     });
 
@@ -189,13 +188,12 @@ export async function PATCH(req, { params }) {
 
 export async function DELETE(req, { params }) {
   try {
-    const current = await getCurrentUser();
+    // Shop inventory is internal business data: staff only.
+    const { user: current, response } = await requireStaff();
+    if (response) return response;
 
-    if (!current) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-    }
-
-    const owned = await getOwnedProduct(params.id, current.id);
+    const { id } = await params;
+    const owned = await getOwnedProduct(id);
 
     if (owned.error) {
       return NextResponse.json({ error: owned.error }, { status: owned.status });
@@ -206,7 +204,7 @@ export async function DELETE(req, { params }) {
 
     if (hard) {
       const salesCount = await prisma.inventorySale.count({
-        where: { productId: params.id },
+        where: { productId: id },
       });
 
       if (salesCount > 0) {
@@ -219,7 +217,7 @@ export async function DELETE(req, { params }) {
       }
 
       await prisma.inventoryProduct.delete({
-        where: { id: params.id },
+        where: { id: id },
       });
 
       return NextResponse.json({
@@ -228,7 +226,7 @@ export async function DELETE(req, { params }) {
     }
 
     await prisma.inventoryProduct.update({
-      where: { id: params.id },
+      where: { id: id },
       data: { isActive: false },
     });
 

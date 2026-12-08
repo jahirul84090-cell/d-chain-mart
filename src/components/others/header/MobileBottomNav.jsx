@@ -24,13 +24,14 @@ import { useWishlistWithSession } from "../Header";
 import AccountDropdownContent, {
   AvatarLetterFallback,
 } from "./AccountDropdownContent";
+import CountBadge from "./CountBadge";
 
 const mobileNavItems = [
   { label: "Home", icon: Home, href: "/" },
-  { label: "shop", icon: Layers3, href: "/allproducts" },
+  { label: "Shop", icon: Layers3, href: "/allproducts" },
   { label: "Wishlist", icon: Heart, href: "/wishlist" },
   { label: "Cart", icon: ShoppingCart, href: "/cart" },
-  { label: "Account", icon: User, href: "/profile" },
+  { label: "Account", icon: User, href: "/details" },
 ];
 
 const MOBILE_ACTION_CLASS =
@@ -50,8 +51,9 @@ const MobileActionItem = ({ icon: Icon, label, href }) => {
 
   const [imageError, setImageError] = useState(false);
 
-  // ✅ Your nav data uses "/profile" but your old check used "/account"
-  const isAccount = href === "/profile";
+  // The account tab (see the nav list above) shows the user's avatar when
+  // signed in and sends signed-out visitors to the login page.
+  const isAccount = href === "/details";
 
   let ItemIcon = Icon;
   let buttonLabel = label;
@@ -84,7 +86,7 @@ const MobileActionItem = ({ icon: Icon, label, href }) => {
       ItemIcon = () => {
         if (userImage && !imageError) {
           return (
-            <div className="relative h-6 w-6">
+            <div className="relative size-5">
               <Image
                 src={userImage}
                 alt={displayName}
@@ -99,34 +101,39 @@ const MobileActionItem = ({ icon: Icon, label, href }) => {
         if (displayName) {
           return <AvatarLetterFallback displayName={displayName} />;
         }
-        return <User className="h-6 w-6" />;
+        return <User className="size-5" />;
       };
     } else if (status === "loading") {
-      ItemIcon = () => <Loader2 className="h-6 w-6 animate-spin" />;
+      ItemIcon = () => <Loader2 className="size-5 animate-spin" />;
     }
   }
 
   const baseClasses = `p-0 ${MOBILE_ACTION_CLASS}`;
   const colorClasses = isActive
-    ? "text-primary bg-primary/5"
+    ? "text-foreground"
     : "text-muted-foreground hover:text-foreground hover:bg-muted/30";
 
   // ✅ DO NOT use <button> inside <Link> (invalid HTML)
   const buttonContent = (
     <span className={`${baseClasses} ${colorClasses}`}>
-      <div className="relative h-6 w-6">
-        {isAccount ? <ItemIcon /> : <Icon className="h-6 w-6" />}
+      <div className="relative size-5">
+        {isAccount ? <ItemIcon /> : <Icon className="size-5" />}
 
         {count > 0 && (href === "/cart" || href === "/wishlist") && (
-          <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-destructive text-[9px] text-white font-bold flex items-center justify-center border-2 border-card">
-            {count}
-          </span>
+          <CountBadge
+            count={count}
+            className={`absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-medium tabular-nums ${
+              href === "/cart"
+                ? "bg-primary text-primary-foreground"
+                : "bg-foreground text-background"
+            }`}
+          />
         )}
       </div>
 
       <span
         className={`text-xs mt-1 ${
-          isActive ? "font-semibold text-primary" : "font-normal"
+          isActive ? "text-foreground" : "text-muted-foreground"
         }`}
       >
         {buttonLabel}
@@ -161,7 +168,7 @@ const MobileActionItem = ({ icon: Icon, label, href }) => {
 };
 
 const MobileBottomNav = () => (
-  <nav className="fixed bottom-0 left-0 right-0 z-[60] flex justify-between h-14 w-full border-t border-border bg-card md:hidden shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
+  <nav className="fixed bottom-0 left-0 right-0 z-[60] flex h-14 w-full justify-between border-t border-border bg-background md:hidden">
     {mobileNavItems.map((item) => (
       <MobileActionItem key={item.label} {...item} />
     ))}

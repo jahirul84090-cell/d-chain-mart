@@ -1,41 +1,22 @@
-/**
- * File: app/api/loans/settings/route.js
- */
-
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getActiveLoanSettings } from "@/lib/loan-plans";
 
-const DEFAULTS = {
-  minDownPaymentPct: 0,
-  defaultInterest: 10,
-  defaultTenure: 3,
-  firstEmiDelayDays: 30,
-  gracePeriodDays: 3,
-  lateFee: 100,
-  isActive: true,
-};
-
+// GET — the loan terms a customer needs to see before applying.
 export async function GET() {
   try {
-    const setting = await prisma.loanSetting.findFirst({
-      where: { isActive: true },
-      orderBy: { createdAt: "desc" },
-    });
-
-    return NextResponse.json({
-      settings: setting
-        ? {
-            ...DEFAULTS,
-            ...setting,
-          }
-        : DEFAULTS,
-    });
+    const s = await getActiveLoanSettings(prisma);
+    const settings = {
+      minDownPaymentPct: s.minDownPaymentPct,
+      firstEmiDelayDays: s.firstEmiDelayDays,
+      gracePeriodDays: s.gracePeriodDays,
+      lateFee: s.lateFee,
+      downPaymentWindowHours: s.downPaymentWindowHours,
+      paymentInstructions: s.paymentInstructions,
+    };
+    return NextResponse.json({ settings, planRates: s.planRates });
   } catch (err) {
-    console.error("[GET /api/loans/settings]", err);
-
-    return NextResponse.json(
-      { error: "Internal server error." },
-      { status: 500 }
-    );
+    console.error("[GET loan settings]", err);
+    return NextResponse.json({ error: "Internal server error." }, { status: 500 });
   }
 }

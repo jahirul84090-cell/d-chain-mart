@@ -1,22 +1,26 @@
-// app/api/admin/products/[id]/route.js
 import { prisma } from "@/lib/prisma";
+import { isStaffSession } from "@/lib/authCheck";
 import { NextResponse } from "next/server";
 
+// GET /api/admin/product/{id}
+// Public for active products. Staff also get hidden products and the cost price.
 export async function GET(request, { params }) {
-  const p = await params;
-  const { id } = p;
+  const { id } = await params;
 
   try {
+    const isStaff = await isStaffSession();
+
     const product = await prisma.product.findUnique({
       where: { id },
+      ...(isStaff ? { omit: { buyingPrice: false } } : {}),
       include: {
         category: { select: { name: true } },
         images: { select: { url: true } },
-        reviews: { select: { rating: true } },
+        reviews: { where: { isApproved: true }, select: { rating: true } },
       },
     });
 
-    if (!product) {
+    if (!product || (!product.isActive && !isStaff)) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
 
@@ -34,9 +38,6 @@ export async function GET(request, { params }) {
     return NextResponse.json({ product: productWithRating }, { status: 200 });
   } catch (error) {
     console.error("Error fetching product:", error);
-    return NextResponse.json(
-      { error: "Failed to fetch product: " + error.message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to fetch product" }, { status: 500 });
   }
 }

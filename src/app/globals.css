@@ -1,13 +1,21 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-jost: "Jost", sans-serif;
-  --font-roboto-slab: "Roboto Slab", serif;
+  /* --font-body is set by next/font in the root layout (Jost). */
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Lighter brand blue for text and icons on dark surfaces (footer, heroes). */
+  --color-brand-light: #6cc3f9;
+  /* Gold for a filled rating star. Only stars use it. */
+  --color-rating: var(--rating);
+  /* Red for a heart that is already on the wishlist. Only that heart uses it,
+     so it never reads as an error the way --destructive would. */
+  --color-wishlist: var(--wishlist);
 
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -44,7 +52,28 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* Motion. A plain @theme (not inline) so these are real CSS variables on
+   :root as well as Tailwind utilities — `ease-out` in a className and
+   var(--ease-out) in a stylesheet are then the same curve.
+
+   The browser built-ins are too weak to read as intentional: CSS’s own
+   ease-out barely decelerates, so 200ms on it feels slower than 200ms on
+   the curve below. These three are the standard strong set — entrances and
+   exits, movement across the screen, and the iOS drawer curve. Overriding
+   --ease-out and --ease-in-out upgrades every `ease-out` / `ease-in-out`
+   utility already in the codebase at once. */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 :root {
+  /* Height of the sticky site header, so anything that sticks below it
+     (cart summary, shop filters, checkout) lines up without magic numbers.
+     Mobile is one 56px bar; from md it is the 64px brand bar plus the 44px
+     navigation strip. */
+  --header-h: 56px;
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -52,18 +81,23 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: #2ea7f2;
+  /* Brand blue, dark enough for white text on it and for blue text on
+     white (contrast 4.9:1). The old #2ea7f2 was 2.6:1. */
+  --primary: #0b72c4;
   --primary-foreground: #ffffff;
+  /* Deep gold, dark enough to read as a filled star on white. */
+  --rating: #d99a0b;
+  --wishlist: #d8322b;
   --secondary: #0b2a5b;
-  --secondary-foreground: oklch(0.205 0 0);
+  --secondary-foreground: #ffffff;
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.48 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: #0b72c4;
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -86,8 +120,10 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: #2ea7f2;
+  --primary: #3aa9f0;
   --primary-foreground: #ffffff;
+  --rating: #f0b429;
+  --wishlist: #f2615a;
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -113,18 +149,17 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+@media (min-width: 768px) {
+  :root {
+    --header-h: 108px;
+  }
+}
+
 @layer base {
   html {
-    font-family: var(--font-roboto-slab);
-  }
-
-  h1,
-  h2,
-  h3,
-  h4,
-  h5,
-  h6 {
-    font-family: var(--font-jost);
+    font-family: var(--font-body), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
   }
 
   body {
@@ -136,10 +171,103 @@
   *::after {
     @apply border-border outline-ring/50;
   }
+
+  /* One visible keyboard focus style for every control. */
+  :where(a, button, [role="button"], [role="tab"], input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Buttons and links are easy to hit on touch screens. */
+  button,
+  [role="button"] {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Respect "reduce motion" in the device settings.
+
+     "Reduce" means less movement, not no transitions. Killing every
+     transition also kills the ones that help: a colour settling into its
+     hover state, a panel fading in. What has to go is travel — anything
+     that moves, slides, scales or lifts. So instead of zeroing the
+     duration, narrow the property list to the ones that do not move, and
+     let them keep a normal duration. Keyframe animations still collapse,
+     since those are the decorative ones. */
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-property: opacity, color, background-color, border-color,
+        text-decoration-color, fill, stroke, box-shadow !important;
+      transition-duration: 150ms !important;
+    }
+  }
 }
+
+/* Button motion.
+
+   Unlayered on purpose, so it cannot be merged away. The Button component
+   declares no transition utilities of its own: callers across the app pass
+   their own `transition-colors`, and tailwind-merge drops the base class
+   when they do — which silently took the press feedback with it. One rule
+   here instead, matching every Button (including the asChild ones that
+   render as <a>), is the single source for how a button moves.
+
+   The press is `scale`, the standalone property, not `transform`: several
+   buttons already compose a transform (the scroll-to-top button slides in
+   on translate-y), and writing transform here would wipe theirs. scale()
+   carries the label and icons down with the surface, which is what makes
+   it read as the button going down rather than the box resizing.
+
+   150ms is short enough to feel like a response and long enough to be seen.
+   :active needs no (hover: hover) gate — a press is a real press on touch.
+   box-shadow is deliberately absent from the list so the focus ring appears
+   instantly for keyboard users instead of fading in.
+
+   A caller that genuinely needs different timing sets data-motion="custom". */
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="button"]:not([data-motion="custom"]) {
+    transition-property: color, background-color, border-color,
+      text-decoration-color, fill, stroke, opacity, transform, scale;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-out);
+  }
+
+  [data-slot="button"]:not([data-motion="custom"]):active:not(:disabled) {
+    scale: 0.97;
+  }
+}
+
+/* The tick that confirms a product reached the cart. Grows in rather than
+   appearing from nothing — scale(0) would have it materialise out of thin
+   air, which nothing in the physical world does. */
+@keyframes tick-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+/* Horizontal scrollers without a visible scrollbar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .container {
   width: 100%;
-  max-width: 1400px;
+  max-width: 80rem;
   margin-inline: auto;
   padding-inline: 1rem;
 }

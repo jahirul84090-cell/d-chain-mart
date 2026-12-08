@@ -119,16 +119,19 @@ export function HeaderSearchComponent({
 
   const handleFullSearch = () => {
     if (!query.trim()) return;
-    router.push(`/search?q=${encodeURIComponent(query)}`);
+    router.push(`/allproducts?q=${encodeURIComponent(query)}`);
     handleSuggestionClick();
   };
 
   const highlightMatch = (text, query) => {
-    if (!query.trim()) return text;
-    const regex = new RegExp(`(${query.trim()})`, "gi");
-    const parts = text.split(regex);
+    const term = query.trim();
+    if (!term || !text) return text;
+    // Escape regex characters so searches like "c++" or "(new)" don't crash.
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const parts = String(text).split(new RegExp(`(${escaped})`, "gi"));
+    const lower = term.toLowerCase();
     return parts.map((part, i) =>
-      regex.test(part) ? (
+      part.toLowerCase() === lower ? (
         <span key={i} className="text-primary font-bold">
           {part}
         </span>
@@ -143,10 +146,10 @@ export function HeaderSearchComponent({
       {/* ── Search Input ── */}
       <div
         className={[
-          "flex w-full items-center h-11 rounded-xl border bg-white transition-all duration-200 overflow-hidden",
+          "flex w-full items-center h-[46px] rounded-[5px] border bg-white transition-all duration-200 overflow-hidden",
           isFocused
-            ? "border-primary shadow-[0_0_0_3px_hsl(var(--primary)/0.12)]"
-            : "border-gray-200 shadow-sm hover:border-primary/40 hover:shadow-md",
+            ? "border-primary ring-4 ring-primary/15"
+            : "border-gray-200 hover:border-gray-300",
         ].join(" ")}
       >
         {/* Left search icon */}
@@ -191,12 +194,13 @@ export function HeaderSearchComponent({
           className="h-5 bg-gray-200 mx-1 flex-shrink-0"
         />
 
-        {/* Search button */}
+        {/* Search button: a plain icon, not a filled button, matching the
+            reference header's unobtrusive search affordance. */}
         <button
           type="button"
           onClick={handleFullSearch}
           aria-label="Search"
-          className="h-full px-4 flex items-center justify-center bg-primary text-primary-foreground hover:bg-primary/90 active:scale-95 transition-all duration-150 flex-shrink-0"
+          className="h-full px-4 flex items-center justify-center text-gray-500 hover:text-gray-700 active:scale-95 transition-all duration-150 flex-shrink-0"
         >
           <Search className="w-4 h-4" />
         </button>
@@ -235,13 +239,13 @@ export function HeaderSearchComponent({
               <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 bg-gray-50">
                 <div className="flex items-center gap-1.5">
                   <TrendingUp className="w-3.5 h-3.5 text-gray-400" />
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-gray-400">
                     Results
                   </span>
                 </div>
                 <Badge
                   variant="secondary"
-                  className="text-[10px] font-semibold bg-gray-200 text-gray-600 h-4 px-1.5"
+                  className="text-[11px] font-semibold bg-gray-200 text-gray-600 h-4 px-1.5"
                 >
                   {suggestions.length}
                 </Badge>
@@ -270,12 +274,11 @@ export function HeaderSearchComponent({
                           <Image
                             src={
                               product.mainImage ||
-                              "https://placehold.co/60x60?text=IMG"
+                              "/placeholder.png"
                             }
                             alt={product.name}
                             fill
-                            className="object-cover"
-                          />
+                            className="object-cover" sizes="48px" />
                         </div>
 
                         {/* Product info */}

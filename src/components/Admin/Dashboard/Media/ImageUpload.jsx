@@ -1,227 +1,187 @@
 "use client";
-import { useState } from "react";
+
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import GalleryViewer from "./Gellary";
+import { ImagePlus, Loader2, UploadCloud, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
-export default function ImageUpload() {
-  const [selectedFiles, setSelectedFiles] = useState([]);
-  const [previews, setPreviews] = useState([]);
+const MAX_FILES = 10;
+const MAX_SIZE = 10 * 1024 * 1024;
+const VALID_TYPES = ["image/jpeg", "image/png", "image/jpg"];
+
+export default function ImageUpload({ onUploaded }) {
+  const [selected, setSelected] = useState([]); // [{ file, preview }]
   const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [uploadedImages, setUploadedImages] = useState([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const inputRef = useRef(null);
 
-  const handleFiles = (newFiles) => {
+  // Object URLs hold the file in memory until they're released.
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  useEffect(
+    () => () => selectedRef.current.forEach((item) => URL.revokeObjectURL(item.preview)),
+    []
+  );
+
+  const addFiles = (incoming) => {
     setError("");
 
-    const totalFiles = [...selectedFiles, ...newFiles];
-    const maxFiles = 10;
-    if (totalFiles.length > maxFiles) {
-      setError(`You can upload a maximum of ${maxFiles} images at a time.`);
+    if (selected.length + incoming.length > MAX_FILES) {
+      setError(`You can upload ${MAX_FILES} images at a time`);
       return;
     }
 
-    const validTypes = ["image/jpeg", "image/png", "image/jpg"];
-    const maxSize = 10 * 1024 * 1024;
-    const validNewFiles = newFiles.filter((file) => {
-      if (!validTypes.includes(file.type)) {
-        setError(
-          `File type not allowed: ${file.name}. Only JPG, PNG, and JPEG files are supported.`
-        );
+    const rejected = [];
+    const accepted = incoming.filter((file) => {
+      if (!VALID_TYPES.includes(file.type)) {
+        rejected.push(`${file.name} is not a JPG or PNG`);
         return false;
       }
-      if (file.size > maxSize) {
-        setError(
-          `File size too large: ${file.name}. Each file must be under 10MB.`
-        );
+      if (file.size > MAX_SIZE) {
+        rejected.push(`${file.name} is over 10MB`);
         return false;
       }
       return true;
     });
 
-    if (validNewFiles.length > 0) {
-      setSelectedFiles((prevFiles) => [...prevFiles, ...validNewFiles]);
-      setPreviews((prevPreviews) => [
-        ...prevPreviews,
-        ...validNewFiles.map((file) => URL.createObjectURL(file)),
+    if (rejected.length) setError(rejected.join(" · "));
+    if (accepted.length) {
+      setSelected((prev) => [
+        ...prev,
+        ...accepted.map((file) => ({ file, preview: URL.createObjectURL(file) })),
       ]);
-      setError("");
     }
   };
 
-  const handleFileChange = (event) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    handleFiles(files);
-    event.target.value = null;
+  const removeAt = (index) => {
+    setSelected((prev) => {
+      URL.revokeObjectURL(prev[index].preview);
+      return prev.filter((_, i) => i !== index);
+    });
   };
 
-  const handleUpload = async () => {
-    if (selectedFiles.length === 0) {
-      setError("Please select at least one image to upload.");
-      return;
-    }
-
-    setIsLoading(true);
+  const upload = async () => {
+    if (!selected.length) return;
+    setIsUploading(true);
     setError("");
 
     const formData = new FormData();
-    selectedFiles.forEach((file) => {
-      formData.append("files", file);
-    });
+    selected.forEach((item) => formData.append("files", item.file));
 
     try {
-      const response = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (response.ok) {
-        const images = await response.json();
-        setUploadedImages(images);
-        setSelectedFiles([]);
-        setPreviews([]);
-        setError(
-          `Successfully uploaded ${selectedFiles.length} image${
-            selectedFiles.length > 1 ? "s" : ""
-          }.`
-        );
-      } else {
-        const errorData = await response.json();
-        setError(errorData.error || "Failed to upload images.");
+      const response = await fetch("/api/upload", { method: "POST", body: formData });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Could not upload those images");
       }
-    } catch (error) {
-      setError("Error uploading images: " + error.message);
+      selected.forEach((item) => URL.revokeObjectURL(item.preview));
+      setSelected([]);
+      onUploaded?.();
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setIsLoading(false);
+      setIsUploading(false);
     }
   };
 
   return (
-    <>
-      <div className="flex justify-center items-center min-h-screen bg-gray-50 text-gray-900 p-4 font-sans">
-        <div className="w-full max-w-2xl bg-white rounded-3xl shadow-xl p-8 transform transition-all duration-300 hover:scale-[1.01]">
-          <h1 className="text-3xl font-extrabold text-center mb-6 text-gray-800">
-            Image Uploader
-          </h1>
-          <p className="text-center text-sm text-gray-500 mb-8">
-            Upload images with clear previews and feedback. Click to select
-            files.
-          </p>
+    <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+      <div className="border-b border-gray-100 px-5 py-4 dark:border-gray-800">
+        <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">Upload</h2>
+        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+          JPG or PNG, up to 10MB each, {MAX_FILES} at a time
+        </p>
+      </div>
 
-          <div className="relative border-2 border-dashed border-gray-300 rounded-2xl p-12 text-center transition-colors duration-300 hover:border-blue-500 cursor-pointer group">
-            <input
-              id="file-input"
-              type="file"
-              accept=".jpg,.jpeg,.png"
-              multiple
-              onChange={handleFileChange}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-            />
-            <div className="flex flex-col items-center justify-center">
-              <svg
-                className="w-16 h-16 text-gray-400 mb-4 transition-colors duration-300 group-hover:text-blue-500"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                xmlns="http://www.w3.org/2000/svg"
+      <div className="space-y-4 p-5">
+        <label
+          htmlFor="media-file-input"
+          className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-gray-300 px-6 py-10 text-center transition-colors hover:border-primary hover:bg-gray-50 focus-within:ring-2 focus-within:ring-primary/40 dark:border-gray-600 dark:hover:bg-gray-800/60"
+        >
+          <UploadCloud
+            className="size-6 text-gray-400 dark:text-gray-500"
+            aria-hidden="true"
+          />
+          <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
+            Drop images here or <span className="text-primary">browse</span>
+          </span>
+          <input
+            id="media-file-input"
+            ref={inputRef}
+            type="file"
+            accept=".jpg,.jpeg,.png"
+            multiple
+            className="sr-only"
+            onChange={(e) => {
+              addFiles(e.target.files ? Array.from(e.target.files) : []);
+              e.target.value = "";
+            }}
+          />
+        </label>
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+
+        {selected.length > 0 && (
+          <div className="space-y-4">
+            <p className="text-sm text-gray-500 tabular-nums dark:text-gray-400">
+              {selected.length} selected
+            </p>
+
+            <div className="grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-8">
+              {selected.map((item, index) => (
+                <div
+                  key={item.preview}
+                  className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800/60"
+                >
+                  <Image
+                    src={item.preview}
+                    alt=""
+                    fill
+                    unoptimized
+                    className="object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeAt(index)}
+                    aria-label={`Remove ${item.file.name}`}
+                    className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-md bg-gray-900/70 text-white opacity-0 transition-opacity hover:bg-gray-900 focus-visible:opacity-100 group-hover:opacity-100"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex gap-2">
+              <Button onClick={upload} disabled={isUploading}>
+                {isUploading ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ImagePlus className="size-4" aria-hidden="true" />
+                )}
+                {isUploading
+                  ? "Uploading"
+                  : `Upload ${selected.length} image${selected.length > 1 ? "s" : ""}`}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  selected.forEach((item) => URL.revokeObjectURL(item.preview));
+                  setSelected([]);
+                  setError("");
+                }}
+                disabled={isUploading}
               >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"
-                ></path>
-              </svg>
-              <p className="text-lg font-semibold text-gray-600">
-                Click here to{" "}
-                <span className="text-blue-500 group-hover:underline">
-                  browse
-                </span>
-              </p>
-              <p className="text-sm text-gray-500 mt-2">
-                (PNG, JPG, JPEG up to 10MB each)
-              </p>
+                Clear
+              </Button>
             </div>
           </div>
-
-          {error && (
-            <div
-              className={`mt-6 p-4 rounded-xl text-center ${
-                error.includes("Successfully")
-                  ? "bg-green-100 text-green-800"
-                  : "bg-red-100 text-red-800"
-              } transition-all duration-300 animate-fade-in`}
-            >
-              <p>{error}</p>
-            </div>
-          )}
-
-          {previews.length > 0 && (
-            <div className="mt-8 animate-slide-in-up">
-              <h2 className="text-xl font-semibold mb-4 text-gray-700">
-                Selected Images ({selectedFiles.length})
-              </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                {previews.map((preview, index) => (
-                  <div
-                    key={index}
-                    className="relative rounded-xl overflow-hidden shadow-lg aspect-square"
-                  >
-                    <Image
-                      src={preview}
-                      alt={`Preview ${index}`}
-                      width={150}
-                      height={150}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="mt-8 text-center">
-                <button
-                  onClick={handleUpload}
-                  disabled={isLoading}
-                  className={`w-full max-w-sm px-8 py-4 rounded-full font-bold text-lg transition-all duration-300 transform shadow-lg ${
-                    isLoading
-                      ? "bg-gray-300 text-gray-700 cursor-not-allowed"
-                      : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:scale-105 active:scale-95 text-white"
-                  }`}
-                >
-                  {isLoading ? (
-                    <div className="flex items-center justify-center space-x-2">
-                      <svg
-                        className="animate-spin h-5 w-5 text-gray-700"
-                        xmlns="http://www.w3.org/2000/svg"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                      >
-                        <circle
-                          className="opacity-25"
-                          cx="12"
-                          cy="12"
-                          r="10"
-                          stroke="currentColor"
-                          strokeWidth="4"
-                        ></circle>
-                        <path
-                          className="opacity-75"
-                          fill="currentColor"
-                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                        ></path>
-                      </svg>
-                      <span>Uploading...</span>
-                    </div>
-                  ) : (
-                    `Upload ${selectedFiles.length} Image${
-                      selectedFiles.length > 1 ? "s" : ""
-                    }`
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        )}
       </div>
-      <GalleryViewer />
-    </>
+    </section>
   );
 }

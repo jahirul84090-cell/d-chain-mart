@@ -1,22 +1,25 @@
-// app/(main)/product/[slug]/page.js
+// app/(main)/[slug]/page.js — product detail page, served at /{slug}
 
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import SingleProductDetail from "@/components/website/single product/SingleProduct";
 import RelatedProducts from "@/components/others/RelatedProducts";
+import { absoluteUrl, toJsonLd } from "@/lib/jsonld";
+import { cache } from "react";
+import { after } from "next/server";
+import { prisma } from "@/lib/prisma";
+import {
+  getDeliveryFees,
+  getProductBySlug,
+  getRelatedProducts,
+  safely,
+} from "@/lib/storefront";
+import { resolveDeliveryFee } from "@/lib/delivery-fee";
+import { ORGANIZATION_ID, RETURN_WINDOW_DAYS, SITE_NAME, SITE_URL } from "@/lib/site";
+import { findSlugRedirect } from "@/lib/slug-redirect";
+import { parseOptions } from "@/lib/product-options";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
-const SITE_NAME = process.env.SITE_NAME || "D Chin Mart";
-
-const getSiteUrl = () => {
-  const raw =
-    process.env.BASE_URL ||
-    process.env.NEXT_PUBLIC_BASE_URL ||
-    process.env.NEXT_PUBLIC_SITE_URL;
-  return raw && /^https?:\/\//i.test(raw)
-    ? raw.replace(/\/+$/, "")
-    : "https://dchinmart.com";
-};
 
 // Strip HTML tags and collapse whitespace
 const cleanText = (text = "") =>
@@ -24,6 +27,12 @@ const cleanText = (text = "") =>
     .replace(/<[^>]*>?/gm, "")
     .replace(/\s+/g, " ")
     .trim();
+
+// YYYY-MM-DD for structured data, whether the value is a Date or a string.
+const isoDate = (value) => {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : null;
+};
 
 // Truncate to maxLen chars at word boundary
 const truncate = (text, maxLen = 155) => {
@@ -33,24 +42,25 @@ const truncate = (text, maxLen = 155) => {
 
 // ─── Data Fetcher ────────────────────────────────────────────────────────────
 
-async function getProductDetails(slug) {
-  const baseUrl = getSiteUrl();
+// Reads the database directly through a cached query (no HTTP round trip
+// to our own API). React's cache() shares one result between
+// generateMetadata and the page within a request.
+const getProductDetails = cache(async (slug) => {
   try {
-    const res = await fetch(
-      `${baseUrl}/api/admin/product/slug/${encodeURIComponent(slug)}`,
-      {
-        // ISR: revalidate every hour. Remove if product data changes very frequently.
-        // Use cache: "no-store" only for cart/order pages, not product pages.
-        next: { revalidate: 3600 },
-      }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data?.product ?? null;
+    return await getProductBySlug(slug);
   } catch (err) {
-    console.error("[product/slug] fetch error:", err);
+    console.error("[product/slug] load error:", err);
     return null;
   }
+});
+
+// A product whose URL was changed keeps its old address alive with a
+// permanent redirect, so existing links and search results are not lost.
+// Anything else that is missing or hidden is a real HTTP 404.
+async function redirectOrNotFound(slug) {
+  const movedTo = await findSlugRedirect("product", slug);
+  if (movedTo) permanentRedirect(`/${encodeURIComponent(movedTo)}`);
+  notFound();
 }
 
 // ─── Metadata ────────────────────────────────────────────────────────────────
@@ -58,36 +68,36 @@ async function getProductDetails(slug) {
 export async function generateMetadata({ params }) {
   // Next.js 15: params is a Promise
   const { slug } = await params;
-  const baseUrl = getSiteUrl();
+  const baseUrl = SITE_URL;
   const metadataBase = new URL(baseUrl);
-  const canonical = new URL(`/product/${slug}`, baseUrl);
+  const canonical = new URL(`/${encodeURIComponent(slug)}`, baseUrl);
 
   const product = await getProductDetails(slug);
 
   // ── Not found ────────────────────────────────────────────────────────────
-  if (!product) {
-    return {
-      metadataBase,
-      title: "Product Not Found",
-      description: "The product you are looking for does not exist.",
-      alternates: { canonical: canonical.toString() },
-      robots: { index: false, follow: false },
-    };
-  }
+  // Calling notFound() here (not only in the page) makes the response a real
+  // HTTP 404 instead of a "soft 404" page with status 200.
+  // Hidden (inactive) products are not for sale: return a real 404.
+  if (!product || product.isActive === false) await redirectOrNotFound(slug);
 
   // ── Core fields ──────────────────────────────────────────────────────────
-  const title = product.name || "Product";
+  // A custom SEO title/description set in the product form wins. Otherwise
+  // "<Name> Price in Bangladesh" matches how shoppers in BD search.
+  // Long names are used as they are so the title is not cut off in results.
+  const title =
+    product.metaTitle ||
+    (product.name.length > 42 ? product.name : `${product.name} Price in Bangladesh`);
+  const priceText = `৳${Number(product.price).toLocaleString("en-BD")}`;
 
   const rawDesc =
+    cleanText(product.metaDescription) ||
     cleanText(product.shortdescription) ||
-    `Buy ${title} online at the best price in Bangladesh.`;
+    `${product.name} price in Bangladesh is ${priceText}. Order online from ${SITE_NAME} with cash on delivery, EMI and ${RETURN_WINDOW_DAYS}-day return.`;
   const description = truncate(rawDesc, 155);
 
-  const images = (
-    product.images?.length ? product.images : [{ url: product.mainImage }]
-  )
-    .map((img) => img?.url)
-    .filter(Boolean);
+  const images = [
+    ...new Set([product.mainImage, ...(product.images || []).map((i) => i?.url)].filter(Boolean)),
+  ];
 
   const primaryImage = images[0] || `${baseUrl}/og-default.png`;
 
@@ -104,7 +114,7 @@ export async function generateMetadata({ params }) {
     ),
   ];
 
-  const isIndexable = product.isActive !== false;
+  const isIndexable = true;
 
   return {
     metadataBase,
@@ -132,21 +142,16 @@ export async function generateMetadata({ params }) {
     },
 
     // ── Open Graph ─────────────────────────────────────────────────────────
+    // og:type "product" is rendered by the page together with the price tags.
     openGraph: {
-      type: "website",
       url: canonical.toString(),
       siteName: SITE_NAME,
-      locale: "bn_BD",
+      locale: "en_BD",
       title: `${title} | ${SITE_NAME}`,
       description,
-      images: images.slice(0, 4).map((url) => ({
-        url,
-        width: 1200,
-        height: 630,
-        alt: title,
-        type: "image/jpeg",
-      })),
+      images: images.slice(0, 4).map((url) => ({ url, alt: product.name })),
     },
+
 
     // ── Twitter ────────────────────────────────────────────────────────────
     twitter: {
@@ -165,102 +170,163 @@ export default async function ProductPage({ params }) {
   const { slug } = await params;
 
   const product = await getProductDetails(slug);
-  if (!product) notFound();
+  if (!product || product.isActive === false) await redirectOrNotFound(slug);
 
-  const baseUrl = getSiteUrl();
-  const productUrl = `${baseUrl}/product/${product.slug}`;
+  // Count the view after the response is sent (never slows the page down).
+  after(() =>
+    prisma.product
+      .update({ where: { id: product.id }, data: { views: { increment: 1 } } })
+      .catch(() => {})
+  );
 
-  const images = (
-    product.images?.length ? product.images : [{ url: product.mainImage }]
-  )
-    .map((i) => i?.url)
-    .filter(Boolean);
+  const baseUrl = SITE_URL;
+  const productUrl = `${baseUrl}/${encodeURIComponent(product.slug)}`;
+
+  const images = [
+    ...new Set([product.mainImage, ...(product.images || []).map((i) => i?.url)].filter(Boolean)),
+  ];
 
   const inStock = (product.stockAmount ?? 0) > 0;
+  const colors = parseOptions(product.availableColors);
+  const sizes = parseOptions(product.availableSizes);
+  const onSale = Number(product.oldPrice) > Number(product.price);
 
-  // Price valid for 30 days from build/render time
+  // Price valid for 30 days from render time
   const priceValidUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
     .toISOString()
     .split("T")[0];
 
+  const [relatedProducts, deliveryFees] = await Promise.all([
+    safely(getRelatedProducts(product.id), []),
+    safely(getDeliveryFees(), []),
+  ]);
+
+  // Country-wide Bangladesh fee (or the site default) for shipping details.
+  const shippingFee = resolveDeliveryFee(deliveryFees, {
+    country: "Bangladesh",
+    city: "",
+  });
+
+  const approvedReviews = (product.reviews || []).filter(
+    (r) => r && Number(r.rating) >= 1
+  );
+
   // ── Product JSON-LD ───────────────────────────────────────────────────────
+  // Follows Google's Product / merchant listing guidelines.
   const productJsonLd = {
     "@context": "https://schema.org",
     "@type": "Product",
-    "@id": productUrl,
+    "@id": `${productUrl}#product`,
     name: product.name,
-    description: truncate(cleanText(product.shortdescription), 300) || product.name,
+    description:
+      truncate(cleanText(product.shortdescription || product.description), 5000) ||
+      product.name,
     category: product.category?.name || undefined,
-    image: images,
-    sku: String(product.id || product._id || ""),
+    image: images.map(absoluteUrl),
+    sku: product.sku || String(product.id),
+    productID: String(product.id),
     url: productUrl,
-
-    // Brand — use actual brand field if present, else site name
-    ...(product.brand || SITE_NAME
-      ? {
-          brand: {
-            "@type": "Brand",
-            name: product.brand || SITE_NAME,
-          },
-        }
-      : {}),
+    // Brand and barcode are only output when they were entered for the
+    // product; naming the store as the brand would be misleading.
+    ...(product.brand ? { brand: { "@type": "Brand", name: product.brand } } : {}),
+    ...(product.gtin ? { gtin: product.gtin } : {}),
+    // One listing covers every colour/size at one price, so a colour or size
+    // is only stated when the product has exactly one.
+    ...(colors.length === 1 ? { color: colors[0] } : {}),
+    ...(sizes.length === 1 ? { size: sizes[0] } : {}),
 
     offers: {
       "@type": "Offer",
       "@id": `${productUrl}#offer`,
       url: productUrl,
       priceCurrency: "BDT",
-      price: String(product.price),
+      price: Number(product.price),
       priceValidUntil,
       availability: inStock
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       itemCondition: "https://schema.org/NewCondition",
-      seller: {
-        "@type": "Organization",
-        name: SITE_NAME,
-        url: baseUrl,
+      seller: { "@type": "Organization", "@id": ORGANIZATION_ID, name: SITE_NAME, url: baseUrl },
+      // Show the original price when the product is on sale.
+      ...(onSale
+        ? {
+            priceSpecification: {
+              "@type": "UnitPriceSpecification",
+              priceType: "https://schema.org/StrikethroughPrice",
+              price: Number(product.oldPrice),
+              priceCurrency: "BDT",
+            },
+          }
+        : {}),
+      shippingDetails: {
+        "@type": "OfferShippingDetails",
+        shippingRate: {
+          "@type": "MonetaryAmount",
+          value: shippingFee,
+          currency: "BDT",
+        },
+        shippingDestination: {
+          "@type": "DefinedRegion",
+          addressCountry: "BD",
+        },
+        deliveryTime: {
+          "@type": "ShippingDeliveryTime",
+          handlingTime: { "@type": "QuantitativeValue", minValue: 0, maxValue: 1, unitCode: "DAY" },
+          transitTime: { "@type": "QuantitativeValue", minValue: 2, maxValue: 5, unitCode: "DAY" },
+        },
+      },
+      hasMerchantReturnPolicy: {
+        "@type": "MerchantReturnPolicy",
+        applicableCountry: "BD",
+        returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
+        merchantReturnDays: RETURN_WINDOW_DAYS,
+        returnMethod: "https://schema.org/ReturnByMail",
+        // Faulty or wrong items are returned at the store's cost (see /return-policy).
+        returnFees: "https://schema.org/FreeReturn",
       },
     },
 
-    // Aggregate rating — only include if data is valid
-    ...(product.averageRating && product.reviews?.length > 0
+    // Rating and reviews only when real, approved reviews exist.
+    ...(approvedReviews.length > 0
       ? {
           aggregateRating: {
             "@type": "AggregateRating",
-            ratingValue: String(
-              Math.min(5, Math.max(1, Number(product.averageRating)))
+            ratingValue: Number(
+              Math.min(5, Math.max(1, Number(product.averageRating) || 0)).toFixed(1)
             ),
-            reviewCount: String(product.reviews.length),
-            bestRating: "5",
-            worstRating: "1",
+            reviewCount: approvedReviews.length,
+            bestRating: 5,
+            worstRating: 1,
           },
+          review: approvedReviews.slice(0, 5).map((r) => ({
+            "@type": "Review",
+            reviewRating: {
+              "@type": "Rating",
+              ratingValue: Number(r.rating),
+              bestRating: 5,
+              worstRating: 1,
+            },
+            author: { "@type": "Person", name: r.user?.name || "Verified buyer" },
+            ...(isoDate(r.createdAt) ? { datePublished: isoDate(r.createdAt) } : {}),
+            ...(r.content ? { reviewBody: truncate(cleanText(r.content), 500) } : {}),
+          })),
         }
       : {}),
   };
 
   // ── Breadcrumb JSON-LD ────────────────────────────────────────────────────
-  // Use category slug (not name) to build the URL — avoids encoding issues
+  // Same trail as the breadcrumb shown on the page:
+  // Home › Category › Product (or Home › Shop › Product without a category).
   const categorySlug = product.category?.slug;
-  const categoryName = product.category?.name;
-  const categoryUrl =
-    categorySlug
-      ? `${baseUrl}/category/${categorySlug}`
-      : categoryName
-      ? `${baseUrl}/category/${categoryName.toLowerCase().replace(/\s+/g, "-")}`
-      : null;
+  const middleCrumb = categorySlug
+    ? { name: product.category.name, item: `${baseUrl}/category/${encodeURIComponent(categorySlug)}` }
+    : { name: "Shop", item: `${baseUrl}/allproducts` };
 
   const breadcrumbItems = [
     { position: 1, name: "Home", item: baseUrl },
-    categoryUrl
-      ? { position: 2, name: categoryName, item: categoryUrl }
-      : null,
-    {
-      position: categoryUrl ? 3 : 2,
-      name: product.name,
-      item: productUrl,
-    },
-  ].filter(Boolean);
+    { position: 2, ...middleCrumb },
+    { position: 3, name: product.name, item: productUrl },
+  ];
 
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
@@ -275,16 +341,40 @@ export default async function ProductPage({ params }) {
 
   return (
     <>
+      {/* Open Graph product tags (Facebook, WhatsApp, Pinterest). They need
+          the `property` attribute, so they are rendered here; React places
+          them in <head>. */}
+      <meta property="og:type" content="product" />
+      {onSale ? (
+        <>
+          <meta property="product:price:amount" content={String(product.oldPrice)} />
+          <meta property="product:price:currency" content="BDT" />
+          <meta property="product:sale_price:amount" content={String(product.price)} />
+          <meta property="product:sale_price:currency" content="BDT" />
+        </>
+      ) : (
+        <>
+          <meta property="product:price:amount" content={String(product.price)} />
+          <meta property="product:price:currency" content="BDT" />
+        </>
+      )}
+      {product.brand && <meta property="product:brand" content={product.brand} />}
+      <meta property="product:availability" content={inStock ? "in stock" : "out of stock"} />
+      <meta property="product:condition" content="new" />
+      <meta property="product:retailer_item_id" content={String(product.id)} />
+      {product.category?.name && (
+        <meta property="product:category" content={product.category.name} />
+      )}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(productJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(breadcrumbJsonLd) }}
       />
       <SingleProductDetail productData={product} />
-      <RelatedProducts productId={product?.id} />
+      <RelatedProducts productId={product.id} initialProducts={relatedProducts} />
     </>
   );
 }

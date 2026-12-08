@@ -1,24 +1,17 @@
-import React from "react";
-import { Skeleton } from "@/components/ui/skeleton"; // Assuming this is a shadcn/ui component
-
-const CategoryCardSkeleton = () => {
-  const skeletonCount = 6;
-
-  return (
-    <div className="container mx-auto px-4 py-8">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 p-4">
-        {Array.from({ length: skeletonCount }).map((_, index) => (
-          <div
-            key={index}
-            className="flex flex-col items-center p-4 text-center animate-pulse"
-          >
-            <Skeleton className="w-28 h-28 md:w-32 md:h-32 rounded-full mb-2" />
-            <Skeleton className="w-24 h-4 mt-2" />
-          </div>
-        ))}
-      </div>
+// Same shape as the category row, so nothing jumps when it loads.
+const CategoryCardSkeleton = () => (
+  <div className="container mx-auto pt-8" role="status">
+    <span className="sr-only">Loading categories…</span>
+    <div className="mb-5 h-7 w-44 rounded bg-gray-100 animate-pulse" />
+    <div className="flex gap-3 overflow-hidden md:grid md:grid-cols-6 md:gap-5 lg:grid-cols-8">
+      {Array.from({ length: 8 }).map((_, index) => (
+        <div key={index} className="flex w-20 shrink-0 flex-col items-center animate-pulse sm:w-24 md:w-auto">
+          <div className="h-16 w-16 rounded-full bg-gray-100 sm:h-20 sm:w-20" />
+          <div className="mt-2 h-3 w-14 rounded bg-gray-100" />
+        </div>
+      ))}
     </div>
-  );
-};
+  </div>
+);
 
 export default CategoryCardSkeleton;

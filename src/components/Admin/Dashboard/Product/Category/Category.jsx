@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  DialogClose,
 } from "@/components/ui/dialog";
 import {
   Form,
@@ -42,7 +43,9 @@ export default function CategoryManagement() {
   const [updatingCategoryId, setUpdatingCategoryId] = useState(null);
   const [deletingCategoryId, setDeletingCategoryId] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
+  // Id of the category being edited. Each card has its own dialog, so a
+  // single true/false flag would open all of them at once.
+  const [editingId, setEditingId] = useState(null);
   const [imageViewerOpen, setImageViewerOpen] = useState(false);
 
   const form = useForm({
@@ -89,7 +92,7 @@ export default function CategoryManagement() {
           setCategories(
             categories.map((cat) => (cat.id === data.id ? newCategory : cat))
           );
-          setEditOpen(false);
+          setEditingId(null);
         } else {
           setCategories([...categories, newCategory]);
           setCreateOpen(false);
@@ -146,7 +149,7 @@ export default function CategoryManagement() {
     form.setValue("name", category.name);
     form.setValue("slug", category.slug);
     form.setValue("imageUrl", category.imageUrl || "");
-    setEditOpen(true);
+    setEditingId(category.id);
   }
 
   function handleSelectImage(url) {
@@ -157,12 +160,19 @@ export default function CategoryManagement() {
   return (
     <div className="container mx-auto p-6 max-w-7xl">
       <Card className="shadow-lg">
-        <CardHeader className="bg-gray-50 border-b">
+        <CardHeader className="bg-gray-50 dark:bg-gray-800/60 border-b">
           <div className="flex justify-between items-center">
-            <CardTitle className="text-2xl font-semibold text-gray-800">
+            <CardTitle className="text-2xl font-semibold text-gray-800 dark:text-gray-200">
               Category Management
             </CardTitle>
-            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            <Dialog
+              open={createOpen}
+              onOpenChange={(open) => {
+                // Always start "Add" with an empty form.
+                form.reset();
+                setCreateOpen(open);
+              }}
+            >
               <DialogTrigger asChild>
                 <Button className="bg-blue-600 hover:bg-blue-700">
                   <Plus className="h-4 w-4 mr-2" /> Add Category
@@ -191,7 +201,7 @@ export default function CategoryManagement() {
                             <Input
                               {...field}
                               placeholder="Category name"
-                              className="border-gray-300"
+                              className="border-gray-300 dark:border-gray-600"
                             />
                           </FormControl>
                           <FormMessage />
@@ -209,7 +219,7 @@ export default function CategoryManagement() {
                             <Input
                               {...field}
                               placeholder="category-slug"
-                              className="border-gray-300"
+                              className="border-gray-300 dark:border-gray-600"
                             />
                           </FormControl>
                           <FormMessage />
@@ -227,7 +237,7 @@ export default function CategoryManagement() {
                               <Input
                                 {...field}
                                 placeholder="Select an image"
-                                className="border-gray-300"
+                                className="border-gray-300 dark:border-gray-600"
                                 readOnly
                               />
                               <Button
@@ -256,6 +266,7 @@ export default function CategoryManagement() {
                     />
                     <DialogFooter>
                       <Button
+                        type="button"
                         variant="outline"
                         onClick={() => {
                           form.reset();
@@ -286,7 +297,7 @@ export default function CategoryManagement() {
               ))}
             </div>
           ) : categories.length === 0 ? (
-            <div className="text-center text-gray-500 py-6">
+            <div className="text-center text-gray-500 dark:text-gray-400 py-6">
               No categories found
             </div>
           ) : (
@@ -314,15 +325,15 @@ export default function CategoryManagement() {
                         </AvatarFallback>
                       </Avatar>
                     )}
-                    <CardTitle className="text-lg font-semibold text-gray-800">
+                    <CardTitle className="text-lg font-semibold text-gray-800 dark:text-gray-200">
                       {category.name}
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <p className="text-gray-600">
+                    <p className="text-gray-600 dark:text-gray-400">
                       <span className="font-medium">Slug:</span> {category.slug}
                     </p>
-                    <p className="text-gray-600">
+                    <p className="text-gray-600 dark:text-gray-400">
                       <span className="font-medium">Image:</span>{" "}
                       {category.imageUrl ? (
                         <a
@@ -339,12 +350,20 @@ export default function CategoryManagement() {
                     </p>
                   </CardContent>
                   <CardFooter className="flex justify-end space-x-2">
-                    <Dialog open={editOpen} onOpenChange={setEditOpen}>
+                    <Dialog
+                      open={editingId === category.id}
+                      onOpenChange={(open) => {
+                        if (!open) {
+                          form.reset();
+                          setEditingId(null);
+                        }
+                      }}
+                    >
                       <DialogTrigger asChild>
                         <Button
                           variant="outline"
                           onClick={() => openEditDialog(category)}
-                          className="border-gray-300"
+                          className="border-gray-300 dark:border-gray-600"
                           disabled={updatingCategoryId === category.id}
                         >
                           {updatingCategoryId === category.id ? (
@@ -379,7 +398,7 @@ export default function CategoryManagement() {
                                     <Input
                                       {...field}
                                       placeholder="Category name"
-                                      className="border-gray-300"
+                                      className="border-gray-300 dark:border-gray-600"
                                     />
                                   </FormControl>
                                   <FormMessage />
@@ -397,7 +416,7 @@ export default function CategoryManagement() {
                                     <Input
                                       {...field}
                                       placeholder="category-slug"
-                                      className="border-gray-300"
+                                      className="border-gray-300 dark:border-gray-600"
                                     />
                                   </FormControl>
                                   <FormMessage />
@@ -415,7 +434,7 @@ export default function CategoryManagement() {
                                       <Input
                                         {...field}
                                         placeholder="Select an image"
-                                        className="border-gray-300"
+                                        className="border-gray-300 dark:border-gray-600"
                                         readOnly
                                       />
                                       <Button
@@ -444,10 +463,11 @@ export default function CategoryManagement() {
                             />
                             <DialogFooter>
                               <Button
+                                type="button"
                                 variant="outline"
                                 onClick={() => {
                                   form.reset();
-                                  setEditOpen(false);
+                                  setEditingId(null);
                                 }}
                               >
                                 Cancel
@@ -489,9 +509,11 @@ export default function CategoryManagement() {
                           </DialogDescription>
                         </DialogHeader>
                         <DialogFooter>
-                          <Button variant="outline" onClick={() => {}}>
-                            Cancel
-                          </Button>
+                          <DialogClose asChild>
+                            <Button type="button" variant="outline">
+                              Cancel
+                            </Button>
+                          </DialogClose>
                           <Button
                             variant="destructive"
                             onClick={() => handleDeleteCategory(category.id)}

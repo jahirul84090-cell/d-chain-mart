@@ -44,6 +44,9 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+import LoanSettingsDialog from "@/components/Admin/Dashboard/Loans/LoanSettingsDialog";
+import { addMonths, collectedTotal, splitIntoInstallments } from "@/lib/loan-utils";
+
 import {
   Search, RefreshCw, ChevronLeft, ChevronRight, Eye,
   CheckCircle2, XCircle, AlertTriangle, TrendingUp, CreditCard,
@@ -59,11 +62,6 @@ const fmtDate = (d) => d ? format(new Date(d), "dd MMM yyyy") : "—";
 const fmtDT   = (d) => d ? format(new Date(d), "dd MMM yyyy, hh:mm a") : "—";
 const fmtAgo  = (d) => d ? formatDistanceToNow(new Date(d), { addSuffix: true }) : "—";
 
-function addMonthsManual(date, months) {
-  const d = new Date(date);
-  d.setMonth(d.getMonth() + months);
-  return d;
-}
 
 // ─── Config maps ──────────────────────────────────────────────────────────────
 
@@ -73,7 +71,7 @@ const STATUS_META = {
   APPROVED:             { label: "Approved",          bg: "bg-green-50 dark:bg-green-950/40",     text: "text-green-700 dark:text-green-300",     border: "border-green-200 dark:border-green-800",     dot: "bg-green-500",   icon: CheckCircle2 },
   DOWN_PAYMENT_PENDING: { label: "Down Pmt.",         bg: "bg-orange-50 dark:bg-orange-950/40",   text: "text-orange-700 dark:text-orange-300",   border: "border-orange-200 dark:border-orange-800",   dot: "bg-orange-500",  icon: Banknote },
   ACTIVE:               { label: "Active",            bg: "bg-emerald-50 dark:bg-emerald-950/40", text: "text-emerald-700 dark:text-emerald-300", border: "border-emerald-200 dark:border-emerald-800", dot: "bg-emerald-500", icon: TrendingUp },
-  COMPLETED:            { label: "Completed",         bg: "bg-slate-50 dark:bg-slate-800/60",     text: "text-slate-600 dark:text-slate-300",     border: "border-slate-200 dark:border-slate-700",     dot: "bg-slate-400",   icon: CheckCheck },
+  COMPLETED:            { label: "Completed",         bg: "bg-gray-50 dark:bg-gray-800/60",     text: "text-gray-600 dark:text-gray-300",     border: "border-gray-200 dark:border-gray-700",     dot: "bg-gray-400",   icon: CheckCheck },
   REJECTED:             { label: "Rejected",          bg: "bg-red-50 dark:bg-red-950/40",         text: "text-red-700 dark:text-red-300",         border: "border-red-200 dark:border-red-800",         dot: "bg-red-500",     icon: XCircle },
   CANCELLED:            { label: "Cancelled",         bg: "bg-gray-50 dark:bg-gray-800/60",       text: "text-gray-600 dark:text-gray-400",       border: "border-gray-200 dark:border-gray-700",       dot: "bg-gray-400",    icon: XCircle },
 };
@@ -83,7 +81,7 @@ const INST_META = {
   PARTIAL: { label: "Partial", cls: "bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300" },
   PAID:    { label: "Paid",    cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300" },
   OVERDUE: { label: "Overdue", cls: "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300" },
-  WAIVED:  { label: "Waived",  cls: "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300" },
+  WAIVED:  { label: "Waived",  cls: "bg-primary/10 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300" },
 };
 
 // ─── Small components ─────────────────────────────────────────────────────────
@@ -191,7 +189,7 @@ function LoanCard({ l, onOpen }) {
 
       {/* Expanded detail */}
       {expanded && (
-        <div className="border-t dark:border-slate-700 px-4 pb-4">
+        <div className="border-t dark:border-gray-700 px-4 pb-4">
           {/* Product */}
           <div className="flex items-center gap-2 mt-3">
             {l.product?.mainImage && (
@@ -296,7 +294,7 @@ export default function AdminLoansPage() {
     [loan]
   );
   const totalCollected = useMemo(
-    () => (loan?.payments ?? []).filter((p) => p.status === "SUCCESS").reduce((a, p) => a + p.amount, 0),
+    () => collectedTotal(loan?.payments ?? []),
     [loan]
   );
   const totalOutstanding = useMemo(
@@ -373,12 +371,16 @@ export default function AdminLoansPage() {
 
   const buildCustomRows = useCallback(() => {
     if (!loan) return;
-    const start = new Date(approveStartDate || new Date());
-    const rows  = Array.from({ length: loan.tenureMonths }, (_, i) => {
-      const d = addMonthsManual(start, i);
-      d.setDate(d.getDate() + (loan.firstEmiDelayDays || 30));
-      return { dueDate: format(d, "yyyy-MM-dd"), amount: loan.monthlyEmi.toFixed(2) };
-    });
+    // Same rule the server uses: first installment after the delay, then one
+    // per month, with amounts that add up exactly to what is owed.
+    const firstDue = new Date(approveStartDate || new Date());
+    firstDue.setDate(firstDue.getDate() + (loan.firstEmiDelayDays || 30));
+    const owed = Number(loan.totalPayable) - Number(loan.downPayment);
+    const amounts = owed > 0 ? splitIntoInstallments(owed, loan.tenureMonths) : [];
+    const rows = amounts.map((amount, i) => ({
+      dueDate: format(addMonths(firstDue, i), "yyyy-MM-dd"),
+      amount: amount.toFixed(2),
+    }));
     setCustomRows(rows);
   }, [loan, approveStartDate]);
 
@@ -484,7 +486,7 @@ export default function AdminLoansPage() {
           reason: instActionReason || undefined,
           ...(instAction === "reschedule"    && { newDueDate: instActionDate }),
           ...(instAction === "adjust_amount" && { newAmount: parseFloat(instActionAmount) }),
-          ...(instAction === "add_late_fee"  && { lateFee: parseFloat(instActionFee || loan.lateFee) }),
+          ...(instAction === "add_late_fee"  && { feeAmount: parseFloat(instActionFee || loan.lateFee) }),
         }),
       });
       const data = await res.json();
@@ -510,7 +512,7 @@ export default function AdminLoansPage() {
         <div className="bg-white dark:bg-[#111318] border-b sticky top-0 z-30">
           <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 h-13 sm:h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-lg flex items-center justify-center shrink-0">
+              <div className="w-7 h-7 bg-gradient-to-br from-blue-600 to-sky-600 rounded-lg flex items-center justify-center shrink-0">
                 <CreditCard className="w-3.5 h-3.5 text-white" />
               </div>
               <h1 className="font-bold text-sm sm:text-base">Loan Management</h1>
@@ -527,6 +529,7 @@ export default function AdminLoansPage() {
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
               <span className="hidden sm:inline">Refresh</span>
             </Button>
+            <LoanSettingsDialog />
           </div>
         </div>
 
@@ -602,7 +605,7 @@ export default function AdminLoansPage() {
             ) : (
               <>
                 {/* ── Mobile: loan cards (hidden md+) ── */}
-                <div className="md:hidden divide-y dark:divide-slate-800">
+                <div className="md:hidden divide-y dark:divide-gray-800">
                   {loans.map((l) => (
                     <div key={l.id} className="p-3">
                       <LoanCard l={l} onOpen={openDetail} />
@@ -841,6 +844,9 @@ export default function AdminLoansPage() {
                         <div className="grid grid-cols-2 gap-2">
                           {[
                             ["NID",           loan.nidNumber || "—"],
+                            ...(loan.selectedSize || loan.selectedColor
+                              ? [["Variant", [loan.selectedSize, loan.selectedColor].filter(Boolean).join(" / ")]]
+                              : []),
                             ["Job Type",      loan.jobType || "—"],
                             ["Monthly Income",loan.monthlyIncome ? fmt(loan.monthlyIncome) : "—"],
                             ["Member Since",  fmtDate(loan.user?.createdAt)],
@@ -932,7 +938,9 @@ export default function AdminLoansPage() {
                             ["Approved",      loan.approvedAt,    "bg-emerald-500"],
                             ["Loan Start",    loan.loanStartDate, "bg-indigo-500"],
                             ["First EMI Due", loan.firstDueDate,  "bg-amber-500"],
+                            ["Down payment due by", loan.status === "DOWN_PAYMENT_PENDING" ? loan.downPaymentDueAt : null, "bg-orange-500"],
                             ["Rejected",      loan.rejectedAt,    "bg-red-500"],
+                            ["Cancelled",     loan.cancelledAt,   "bg-gray-500"],
                           ].filter(([, d]) => d).map(([label, date, dot]) => (
                             <div key={label} className="relative mb-3 last:mb-0">
                               <div className={`absolute -left-[11px] w-3 h-3 rounded-full border-2 border-background ${dot}`} />
@@ -941,7 +949,31 @@ export default function AdminLoansPage() {
                             </div>
                           ))}
                         </div>
+                        {loan.cancelReason && (
+                          <p className="mt-3 rounded-lg bg-muted/50 px-3 py-2 text-xs">Reason: {loan.cancelReason}</p>
+                        )}
                       </div>
+
+                      {/* Who did what: every staff action on this loan */}
+                      {(loan.auditLogs || []).length > 0 && (
+                        <div className="bg-white dark:bg-[#111318] rounded-xl border p-4">
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-3">Activity log</p>
+                          <ul className="space-y-2">
+                            {loan.auditLogs.map((log) => (
+                              <li key={log.id} className="flex items-start justify-between gap-3 text-xs">
+                                <span>
+                                  <span className="font-semibold">{String(log.action).replace(/_/g, " ")}</span>
+                                  {log.details?.installmentNo ? ` · installment #${log.details.installmentNo}` : ""}
+                                  {log.details?.amount ? ` · ${fmt(log.details.amount)}` : ""}
+                                  {log.details?.reason ? ` · ${log.details.reason}` : ""}
+                                  <span className="block text-muted-foreground">{log.actorName || "System"}</span>
+                                </span>
+                                <span className="shrink-0 text-muted-foreground">{fmtDT(log.createdAt)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
 
                       {/* Notes */}
                       {(loan.customerNote || loan.adminNote) && (
@@ -1004,7 +1036,7 @@ export default function AdminLoansPage() {
                                   <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
                                     inst.status === "PAID"        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300" :
                                     effectiveStatus === "OVERDUE" ? "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300" :
-                                    inst.status === "WAIVED"      ? "bg-purple-100 text-purple-700" :
+                                    inst.status === "WAIVED"      ? "bg-primary/10 text-primary" :
                                     inst.status === "PARTIAL"     ? "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300" :
                                     "bg-muted text-muted-foreground"
                                   }`}>
@@ -1054,7 +1086,7 @@ export default function AdminLoansPage() {
                                                 </DropdownMenuItem>
                                               )}
                                               <DropdownMenuSeparator />
-                                              <DropdownMenuItem className="text-purple-600 dark:text-purple-400"
+                                              <DropdownMenuItem className="text-primary dark:text-purple-400"
                                                 onClick={() => openInstAction(inst, "waive")}>
                                                 <BadgeX className="w-3.5 h-3.5 mr-2" />Waive Installment
                                               </DropdownMenuItem>
@@ -1247,7 +1279,15 @@ export default function AdminLoansPage() {
                       </div>
                       <div className="flex justify-between text-[10px] text-muted-foreground pt-1">
                         <span>Scheduled: {fmt(customRows.reduce((a, r) => a + parseFloat(r.amount || 0), 0))}</span>
-                        <span>Loan: {fmt(loan.loanAmount)}</span>
+                        <span
+                          className={
+                            Math.abs(customRows.reduce((a, r) => a + parseFloat(r.amount || 0), 0) - (loan.totalPayable - loan.downPayment)) > 0.01
+                              ? "font-semibold text-red-600"
+                              : "font-semibold text-emerald-600"
+                          }
+                        >
+                          Must total: ৳{(loan.totalPayable - loan.downPayment).toLocaleString("en-BD", { maximumFractionDigits: 2 })}
+                        </span>
                       </div>
                     </div>
                   )}
@@ -1438,7 +1478,7 @@ export default function AdminLoansPage() {
             <DialogHeader>
               <DialogTitle className="text-sm flex items-center gap-2">
                 {instAction === "reschedule"      && <><CalendarDays className="w-4 h-4 text-amber-600"    />Reschedule</>}
-                {instAction === "waive"           && <><BadgeX       className="w-4 h-4 text-purple-600"  />Waive Installment</>}
+                {instAction === "waive"           && <><BadgeX       className="w-4 h-4 text-primary"  />Waive Installment</>}
                 {instAction === "adjust_amount"   && <><Pencil       className="w-4 h-4 text-blue-600"    />Adjust Amount</>}
                 {instAction === "add_late_fee"    && <><AlertTriangle className="w-4 h-4 text-orange-600" />Add Late Fee</>}
                 {instAction === "remove_late_fee" && <><Minus        className="w-4 h-4 text-green-600"   />Remove Late Fee</>}
@@ -1481,18 +1521,20 @@ export default function AdminLoansPage() {
                 </div>
               )}
               {instAction === "waive" && (
-                <div className="p-3 bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 rounded-lg text-xs text-purple-700 dark:text-purple-300">
-                  Marks as <strong>Waived</strong> — no payment required; counts toward completion.
+                <div className="p-3 bg-primary/5 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 rounded-lg text-xs text-primary dark:text-purple-300">
+                  Marks as <strong>Waived</strong> — no payment required; counts toward completion. A reason is required.
                 </div>
               )}
               {instAction === "reset" && (
                 <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-lg text-xs text-red-700 dark:text-red-300">
-                  All payment data for this installment will be cleared (paid → 0, status → Unpaid).
+                  This installment goes back to Unpaid. Any money already recorded on it is reversed with a refund entry, and a completed loan is reopened. A reason is required.
                 </div>
               )}
 
               <div className="space-y-1.5">
-                <Label className="text-xs">Reason / Note</Label>
+                <Label className="text-xs">
+                  Reason / Note{["waive", "reset"].includes(instAction) ? " (required)" : ""}
+                </Label>
                 <Input value={instActionReason} onChange={(e) => setInstActionReason(e.target.value)}
                   placeholder="e.g. Customer request, system correction…" className="h-8 text-xs" />
               </div>
@@ -1509,7 +1551,7 @@ export default function AdminLoansPage() {
               <Button variant="outline" size="sm" onClick={() => setShowInstAction(false)}>Cancel</Button>
               <Button size="sm" onClick={handleInstAction} disabled={busy}
                 className={
-                  instAction === "waive" ? "bg-purple-600 hover:bg-purple-700 text-white" :
+                  instAction === "waive" ? "bg-primary hover:bg-primary/90 text-white" :
                   instAction === "reset" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : ""
                 }>
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}

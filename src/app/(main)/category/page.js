@@ -1,28 +1,17 @@
 import Link from "next/link";
+import Image from "next/image";
 import { prisma } from "@/lib/prisma";
-import {
-  Grid3X3,
-  ArrowRight,
-  PackageCheck,
-  Sparkles,
-  ShoppingBag,
-} from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { toJsonLd } from "@/lib/jsonld";
+import { SITE_NAME as siteName, SITE_URL as siteUrl } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
 
-const siteName = process.env.SITE_NAME || "D Chin Mart";
-
-const siteUrl = (
-  process.env.BASE_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  "https://dchinmart.com"
-).replace(/\/+$/, "");
 
 export const metadata = {
   metadataBase: new URL(siteUrl),
 
-  title: `Shop by Category | ${siteName} Bangladesh`,
+  title: "Shop by Category",
 
   description:
     "Browse product categories at D Chin Mart Bangladesh. Shop mobiles, laptops, electronics, accessories and more with COD and EMI facilities.",
@@ -90,9 +79,10 @@ const getCategories = async () => {
       },
     },
     include: {
+      // Only products customers can actually see are counted.
       _count: {
         select: {
-          products: true,
+          products: { where: { isActive: true } },
         },
       },
     },
@@ -163,118 +153,99 @@ export default async function CategoryPage() {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(breadcrumbJsonLd),
+          __html: toJsonLd(breadcrumbJsonLd),
         }}
       />
 
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(collectionJsonLd),
+          __html: toJsonLd(collectionJsonLd),
         }}
       />
 
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(itemListJsonLd),
+          __html: toJsonLd(itemListJsonLd),
         }}
       />
 
-      <section className="bg-slate-50">
-        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-          <div className="relative overflow-hidden rounded-[2rem] bg-[#07111f] p-8 text-white shadow-xl sm:p-10 lg:p-12">
-            <div className="absolute -right-20 -top-20 h-72 w-72 rounded-full bg-[#2ea7f2]/20 blur-3xl" />
-            <div className="absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-blue-500/10 blur-3xl" />
-
-            <div className="relative max-w-3xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#2ea7f2]/30 bg-[#2ea7f2]/10 px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#2ea7f2]">
-                <Grid3X3 className="h-4 w-4" />
-                Shop Categories
-              </div>
-
-              <h1 className="mt-5 text-3xl font-black tracking-tight sm:text-4xl lg:text-5xl">
-                Browse Products by Category
-              </h1>
-
-              <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-300 sm:text-base">
-                Explore product categories at D Chin Mart Bangladesh. Find
-                mobiles, laptops, electronics, accessories and more with secure
-                checkout, cash on delivery and EMI facilities.
-              </p>
-
-              <div className="mt-7 grid gap-3 sm:grid-cols-3">
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <PackageCheck className="h-5 w-5 text-[#2ea7f2]" />
-                  <p className="mt-2 text-sm font-bold">Active Products</p>
-                  <p className="text-xs text-slate-400">Updated category list</p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <ShoppingBag className="h-5 w-5 text-[#2ea7f2]" />
-                  <p className="mt-2 text-sm font-bold">Easy Shopping</p>
-                  <p className="text-xs text-slate-400">Find products faster</p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <Sparkles className="h-5 w-5 text-[#2ea7f2]" />
-                  <p className="mt-2 text-sm font-bold">Best Deals</p>
-                  <p className="text-xs text-slate-400">Latest collections</p>
-                </div>
-              </div>
-            </div>
+      <section className="bg-background">
+        {/* A real trail, matching the product and category pages and the
+            BreadcrumbList this page already sends to search engines. */}
+        <div className="border-b border-border">
+          <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+            <nav aria-label="Breadcrumb">
+              <ol className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap text-xs text-muted-foreground">
+                <li><Link href="/" className="transition-colors hover:text-primary">Home</Link></li>
+                <li aria-hidden="true"><ChevronRight className="size-3 shrink-0" /></li>
+                <li aria-current="page" className="font-medium text-foreground">Categories</li>
+              </ol>
+            </nav>
           </div>
+        </div>
+
+        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          <h1 className="text-2xl font-medium tracking-[-0.01em] sm:text-[28px]">
+            Browse by category
+          </h1>
+
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
+            Mobiles, laptops, watches and accessories at {siteName}, with secure
+            checkout, cash on delivery and EMI
+          </p>
 
           {categories.length === 0 ? (
-            <div className="mt-8 rounded-3xl border bg-white p-10 text-center shadow-sm">
-              <h2 className="text-2xl font-bold text-slate-900">
-                No Categories Found
-              </h2>
-              <p className="mt-2 text-sm text-slate-600">
-                No active product categories are available right now.
+            <div className="mt-6 rounded-xl border border-border p-10 text-center">
+              <p className="text-base font-medium">No categories yet</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                No active product categories are available right now
               </p>
             </div>
           ) : (
-            <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            /* The product photo is the one rich thing on this page, so it
+               leads the card; the count is the only figure under it. */
+            <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {categories.map((category) => (
-                <Link
-                  key={category.id}
-                  href={`/category/${category.slug}`}
-                  className="group rounded-3xl border bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:border-[#2ea7f2]/40 hover:shadow-xl"
-                >
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2ea7f2]/10 text-[#2ea7f2] transition group-hover:bg-[#2ea7f2] group-hover:text-white">
-                    <ShoppingBag className="h-6 w-6" />
-                  </div>
+                <li key={category.id}>
+                  <Link
+                    href={`/category/${category.slug}`}
+                    className="group block overflow-hidden rounded-xl border border-border transition-colors hover:border-foreground/20"
+                  >
+                    <div className="relative aspect-[4/3] bg-muted">
+                      {category.imageUrl && (
+                        <Image
+                          src={category.imageUrl}
+                          alt=""
+                          fill
+                          className="object-contain p-6"
+                          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                        />
+                      )}
+                    </div>
 
-                  <h2 className="mt-5 text-xl font-extrabold text-slate-900">
-                    {category.name}
-                  </h2>
+                    <div className="flex items-center justify-between gap-4 border-t border-border px-4 py-3">
+                      <span className="min-w-0 truncate text-[15px] font-medium transition-colors group-hover:text-primary">
+                        {category.name}
+                      </span>
 
-                  <p className="mt-2 text-sm leading-6 text-slate-600">
-                    Browse {category.name} products available at {siteName}.
-                  </p>
-
-                  <div className="mt-5 flex items-center justify-between border-t pt-4">
-                    <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
-                      {category._count.products} products
-                    </span>
-
-                    <span className="inline-flex items-center gap-1 text-sm font-bold text-[#2ea7f2]">
-                      View
-                      <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
-                    </span>
-                  </div>
-                </Link>
+                      <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">
+                        {category._count.products}
+                      </span>
+                    </div>
+                  </Link>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
 
-          <section className="mt-10 rounded-3xl border bg-white p-6 shadow-sm sm:p-8">
-            <h2 className="text-2xl font-black text-slate-900">
-              Shop Online by Category in Bangladesh
+          <section className="mt-10 rounded-xl border border-border p-5 sm:p-6">
+            <h2 className="text-base font-medium">
+              Shop online by category in Bangladesh
             </h2>
 
-            <p className="mt-4 text-sm leading-7 text-slate-600">
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
               D Chin Mart helps customers in Bangladesh browse products by
               category, compare available items and order online easily. You can
               explore mobiles, laptops, electronics, accessories and more from

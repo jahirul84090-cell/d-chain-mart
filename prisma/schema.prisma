@@ -21,6 +21,7 @@ model User {
   name                    String?
   role                    Role      @default(USER)
   isBlocked               Boolean   @default(false)
+  phoneNumber             String?
   image                   String?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
@@ -34,13 +35,91 @@ model User {
   reviews                 Review[]
   googleId                String?   @unique
   emailVerified           Boolean   @default(false)
-  otpCode                 String?   @unique
+  otpCode                 String?
   otpExpiresAt            DateTime?
+  otpAttempts             Int       @default(0)
   lastSessionInvalidation DateTime?
 
+  /// TOTP two-factor auth, used for ADMIN / SUPER_ADMIN accounts. The secret
+  /// and backup codes are never stored in plaintext — see src/lib/twoFactor.js.
+  twoFactorEnabled        Boolean   @default(false)
+  twoFactorSecret         String?   @db.Text
+  twoFactorBackupCodes    String?   @db.Text
+
+  /// Set when the customer uses the unsubscribe link in a campaign email.
+  /// Only marketing is affected: order, invoice and OTP email always sends,
+  /// because a customer who bought something still needs their receipt.
+  marketingOptOutAt       DateTime?
+
   loanApplications        LoanApplication[]
+  couponRedemptions       CouponRedemption[]
   inventoryProducts InventoryProduct[] @relation("InventoryOwner")
 inventorySales    InventorySale[]    @relation("InventorySaleOwner")
+  campaignRecipients      EmailCampaignRecipient[]
+
+  @@index([marketingOptOutAt])
+}
+
+/// One bulk email sent from the dashboard. Kept so staff can see what went
+/// out, to whom and how it landed, and so a send interrupted by a restart can
+/// be picked up again instead of starting over and double-sending.
+model EmailCampaign {
+  id          String   @id @default(uuid())
+  subject     String   @db.VarChar(200)
+  /// The body as the sender typed it, and the rendered HTML actually mailed.
+  bodyText    String   @db.Text
+  audience    String   @db.VarChar(40)
+  status      EmailCampaignStatus @default(DRAFT)
+
+  /// How many were queued when the send started, and how it has gone since.
+  totalCount  Int      @default(0)
+  sentCount   Int      @default(0)
+  failedCount Int      @default(0)
+
+  createdById String?
+  createdByName String? @db.VarChar(120)
+  error       String?  @db.Text
+
+  createdAt   DateTime @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+
+  recipients  EmailCampaignRecipient[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+/// One row per customer a campaign is addressed to. The unique pair is what
+/// makes a resumed send safe: a recipient already marked SENT is skipped.
+model EmailCampaignRecipient {
+  id         String   @id @default(uuid())
+  campaignId String
+  userId     String
+  email      String   @db.VarChar(191)
+  status     EmailRecipientStatus @default(PENDING)
+  error      String?  @db.VarChar(300)
+  sentAt     DateTime?
+
+  campaign   EmailCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, userId])
+  @@index([campaignId, status])
+}
+
+enum EmailCampaignStatus {
+  DRAFT
+  SENDING
+  SENT
+  FAILED
+}
+
+enum EmailRecipientStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
 }
 
 model Account {
@@ -89,7 +168,7 @@ model Review {
   userId      String
   rating      Int      @default(5) @db.SmallInt
   title       String?  @db.VarChar(100)
-  content     String
+  content     String   @db.Text
   isApproved  Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -180,6 +259,13 @@ model Product {
   availableSizes   String?
   availableColors  String?
 
+  // Optional catalogue and SEO data (used in structured data and meta tags).
+  brand            String?  @db.VarChar(80)
+  sku              String?  @db.VarChar(64)
+  gtin             String?  @db.VarChar(14)
+  metaTitle        String?  @db.VarChar(70)
+  metaDescription  String?  @db.VarChar(170)
+
   isFeatured       Boolean  @default(false)
   isPopular        Boolean  @default(false)
   isNewArrival     Boolean  @default(false)
@@ -207,6 +293,11 @@ model Product {
   discount         Float    @default(0)
 
   @@index([categoryId])
+  @@index([isActive, createdAt])
+  @@index([isActive, isFeatured])
+  @@index([isActive, isNewArrival])
+  @@index([isActive, totalSales])
+  @@index([isActive, price])
 }
 
 model Order {
@@ -214,7 +305,9 @@ model Order {
   userId             String
   orderTotal         Float
   deliveryFee        Float       @default(0)
-  shippingAddressId  String
+  // Empty for EMI orders, which are delivered to the address on the loan
+  // application (saved in shippingSnapshot).
+  shippingAddressId  String?
   status             OrderStatus @default(PENDING)
   paymentMethodId    String?
   transactionNumber  String      @unique
@@ -223,9 +316,28 @@ model Order {
   updatedAt          DateTime    @updatedAt
   isInvoiceGenerated Boolean     @default(false)
 
+  // Copy of the delivery details at the time of ordering, so later edits to
+  // the customer's address book do not change old orders or invoices.
+  shippingSnapshot   Json?
+  paymentMethodName  String?
+  customerNote       String?     @db.VarChar(500)
+  courierName        String?     @db.VarChar(80)
+  trackingNumber     String?     @db.VarChar(80)
+  cancelledAt        DateTime?
+  cancelReason       String?     @db.VarChar(300)
+  // Sent by the checkout page; a repeated submit returns the same order.
+  idempotencyKey     String?     @unique @db.VarChar(64)
+
+  // Coupon taken off the subtotal. Both are copies kept on the order so an
+  // edited or deleted coupon never changes what an old order was charged.
+  // EMI/loan orders never carry a coupon.
+  discountAmount     Float       @default(0)
+  couponCode         String?     @db.VarChar(32)
+
   invoice            Invoice?
+  couponRedemption   CouponRedemption?
   user               User        @relation(fields: [userId], references: [id])
-  shippingAddress    Address     @relation(fields: [shippingAddressId], references: [id])
+  shippingAddress    Address?    @relation(fields: [shippingAddressId], references: [id])
   items              OrderItem[]
   paymentMethod      PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
   loanApplications   LoanApplication[]
@@ -233,6 +345,8 @@ model Order {
   @@index([userId])
   @@index([shippingAddressId])
   @@index([paymentMethodId])
+  @@index([status, createdAt])
+  @@index([createdAt])
 }
 
 model OrderItem {
@@ -255,7 +369,8 @@ model OrderItem {
   order           Order    @relation(fields: [orderId], references: [id])
   product         Product  @relation(fields: [productId], references: [id])
 
-  @@unique([orderId, productId])
+  // One order can contain the same product in several sizes/colours,
+  // so (orderId, productId) is intentionally not unique.
   @@index([orderId, productId])
 }
 
@@ -274,13 +389,65 @@ model PaymentMethod {
   id               String   @id @default(uuid())
   name             String   @unique
   accountNumber    String?
-  instructions     String?
+  instructions     String?  @db.Text
   isCashOnDelivery Boolean  @default(false)
   isActive         Boolean  @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
   orders           Order[]
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+/// Discount codes for regular checkout only. EMI/loan applications have their
+/// own pricing flow and never accept a coupon.
+model Coupon {
+  id            String     @id @default(uuid())
+  // Stored upper-case; lookups upper-case the customer's input first.
+  code          String     @unique @db.VarChar(32)
+  type          CouponType @default(PERCENT)
+  // PERCENT: 1-100. FIXED: an amount in taka.
+  value         Float
+  // Caps the taka taken off by a percentage coupon. Ignored for FIXED.
+  maxDiscount   Float?
+  minOrderTotal Float      @default(0)
+  // Null means no cap on total redemptions.
+  usageLimit    Int?
+  perUserLimit  Int        @default(1)
+  // Denormalised count of redemptions, incremented inside the order transaction.
+  usedCount     Int        @default(0)
+  startsAt      DateTime?
+  endsAt        DateTime?
+  isActive      Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  redemptions   CouponRedemption[]
+
+  @@index([isActive, endsAt])
+}
+
+/// One row per coupon actually used on a placed order. This is what the
+/// per-user and total usage limits are counted from.
+model CouponRedemption {
+  id        String   @id @default(uuid())
+  couponId  String
+  userId    String
+  orderId   String   @unique
+  // Taka taken off, copied so reporting does not depend on the live coupon.
+  amount    Float
+  createdAt DateTime @default(now())
+
+  coupon    Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id])
+  order     Order    @relation(fields: [orderId], references: [id])
+
+  @@index([couponId, userId])
+  @@index([userId])
 }
 
 model Invoice {
@@ -296,6 +463,7 @@ model Invoice {
 model Address {
   id          String   @id @default(uuid())
   userId      String
+  recipientName String? @db.VarChar(100)
   street      String
   city        String
   state       String?
@@ -394,6 +562,17 @@ model LoanApplication {
 
   status             LoanStatus @default(PENDING)
 
+  // Chosen variant, and whether the unit is currently held out of stock
+  // for this loan (taken on approval, returned on reject/cancel).
+  selectedSize       String?
+  selectedColor      String?
+  stockReserved      Boolean    @default(false)
+
+  // The down payment must arrive by this time or the approval lapses.
+  downPaymentDueAt   DateTime?
+  cancelledAt        DateTime?
+  cancelReason       String?    @db.VarChar(300)
+
   appliedAt          DateTime   @default(now())
   approvedAt         DateTime?
   rejectedAt         DateTime?
@@ -403,7 +582,10 @@ model LoanApplication {
   applicantName      String?
   applicantAddress   String?    @db.Text
 
-  nidNumber          String?
+  // Stored encrypted (see src/lib/field-crypto.js); nidLast4 is kept in the
+  // clear so staff can search and recognise an application.
+  nidNumber          String?    @db.VarChar(255)
+  nidLast4           String?    @db.VarChar(4)
   monthlyIncome      Float?
   jobType            String?
   customerNote       String?    @db.Text
@@ -424,6 +606,7 @@ model LoanApplication {
   installments       InstallmentPayment[]
   documents          LoanDocument[]
   payments           LoanPayment[]
+  auditLogs          LoanAuditLog[]
 
   @@index([userId])
   @@index([productId])
@@ -517,6 +700,12 @@ model LoanSetting {
   firstEmiDelayDays Int      @default(30)
   gracePeriodDays   Int      @default(3)
   lateFee           Float    @default(100)
+
+  // Flat interest % per plan length in months, e.g. {"3":10,"6":20}.
+  planRates              Json?
+  downPaymentWindowHours Int      @default(48)
+  // Shown to customers on their loan page: where and how to pay.
+  paymentInstructions    String?  @db.Text
 
   isActive          Boolean  @default(true)
 
@@ -613,4 +802,48 @@ model InventorySale {
   @@index([ownerId])
   @@index([productId])
   @@index([month, year])
+}
+
+// Messages sent from the Contact page, handled in the admin panel.
+model ContactMessage {
+  id        String   @id @default(uuid())
+  name      String
+  email     String
+  phone     String?
+  subject   String
+  message   String   @db.Text
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([isRead, createdAt])
+  @@index([email, createdAt])
+}
+
+// Old product/category URLs that should permanently redirect to a new slug.
+model SlugRedirect {
+  id        String   @id @default(uuid())
+  type      String   @db.VarChar(20) // "product" | "category"
+  fromSlug  String
+  toSlug    String
+  createdAt DateTime @default(now())
+
+  @@unique([type, fromSlug])
+  @@index([toSlug])
+}
+
+// Who did what to a loan: every staff action that changes money, dates or
+// status is recorded here and cannot be edited from the app.
+model LoanAuditLog {
+  id                String          @id @default(uuid())
+  loanApplicationId String
+  installmentId     String?
+  actorId           String?
+  actorName         String?
+  action            String          @db.VarChar(60)
+  details           Json?
+  createdAt         DateTime        @default(now())
+
+  loanApplication   LoanApplication @relation(fields: [loanApplicationId], references: [id], onDelete: Cascade)
+
+  @@index([loanApplicationId, createdAt])
 }

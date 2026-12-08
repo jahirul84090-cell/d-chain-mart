@@ -103,7 +103,9 @@ const ReviewManager = () => {
   const handleApprove = async (id) => {
     setApprovingId(id);
     try {
-      await fetch(`/api/reviews/${id}`, { method: "PATCH" });
+      const res = await fetch(`/api/reviews/${id}`, { method: "PATCH" });
+      // fetch() only throws on network errors, so the status is checked too.
+      if (!res.ok) throw new Error("Request failed");
       if (filter === "pending") {
         setReviews(reviews.filter((review) => review.id !== id));
       } else {
@@ -124,7 +126,8 @@ const ReviewManager = () => {
   const handleDelete = async (id) => {
     setDeletingId(id);
     try {
-      await fetch(`/api/reviews/${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/reviews/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Request failed");
       setReviews(reviews.filter((review) => review.id !== id));
       toast.success("Review deleted successfully!");
     } catch (err) {
@@ -152,12 +155,10 @@ const ReviewManager = () => {
 
   return (
     <TooltipProvider>
-      <div className="container mx-auto p-4 md:p-8">
+      <div className="p-4 md:p-6">
         <Card className="shadow-lg">
           <CardHeader>
-            <CardTitle className="text-3xl font-bold text-purple-600">
-              Review Manager
-            </CardTitle>
+            <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">Reviews</h1>
             <CardDescription>
               Manage and moderate customer reviews for your products.
             </CardDescription>
@@ -167,7 +168,7 @@ const ReviewManager = () => {
               <div className="flex items-center space-x-2 w-full md:w-auto">
                 <label
                   htmlFor="review-filter"
-                  className="text-sm font-medium text-gray-700 whitespace-nowrap"
+                  className="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap"
                 >
                   Filter by Status:
                 </label>
@@ -185,7 +186,7 @@ const ReviewManager = () => {
               <div className="flex items-center space-x-2 w-full md:w-auto">
                 <label
                   htmlFor="email-search"
-                  className="text-sm font-medium text-gray-700 whitespace-nowrap"
+                  className="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap"
                 >
                   Search by Email:
                 </label>
@@ -209,7 +210,7 @@ const ReviewManager = () => {
                 <Skeleton className="h-[50px] w-full" />
               </div>
             ) : reviews.length === 0 ? (
-              <div className="text-center text-gray-500 py-12">
+              <div className="text-center text-gray-500 dark:text-gray-400 py-12">
                 <p className="text-lg">No reviews found for this filter.</p>
               </div>
             ) : (
@@ -280,7 +281,7 @@ const ReviewManager = () => {
                               <DialogHeader>
                                 <DialogTitle>Review Content</DialogTitle>
                               </DialogHeader>
-                              <div className="p-4 text-sm text-gray-700">
+                              <div className="p-4 text-sm text-gray-700 dark:text-gray-300">
                                 <p>{review.content}</p>
                               </div>
                             </DialogContent>
@@ -343,7 +344,7 @@ const ReviewManager = () => {
                               </DialogContent>
                             </Dialog>
                           ) : (
-                            <span className="text-gray-400">No images</span>
+                            <span className="text-gray-400 dark:text-gray-500">No images</span>
                           )}
                         </TableCell>
                         <TableCell>
@@ -356,7 +357,7 @@ const ReviewManager = () => {
                                 size="sm"
                                 onClick={() => handleApprove(review.id)}
                                 disabled={approvingId !== null}
-                                className="bg-purple-600 hover:bg-purple-700 text-white"
+                                className="bg-primary hover:bg-primary/90 text-white"
                               >
                                 {approvingId === review.id ? (
                                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -415,7 +416,7 @@ const ReviewManager = () => {
               >
                 Previous
               </Button>
-              <span className="text-sm text-gray-600">
+              <span className="text-sm text-gray-600 dark:text-gray-400">
                 Page {currentPage} of {totalPages}
               </span>
               <Button

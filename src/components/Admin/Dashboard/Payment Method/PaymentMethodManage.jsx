@@ -48,7 +48,7 @@ const PaymentIcon = ({ name }) => {
   if (normalizedName.includes("bkash")) {
     return <CreditCard className="h-5 w-5 mr-2 text-pink-500" />;
   }
-  return <Wallet className="h-5 w-5 mr-2 text-gray-500" />;
+  return <Wallet className="h-5 w-5 mr-2 text-gray-500 dark:text-gray-400" />;
 };
 
 export default function PaymentMethodManager() {
@@ -106,10 +106,10 @@ export default function PaymentMethodManager() {
         body,
       });
 
-      if (!response.ok)
-        throw new Error(
-          `Failed to ${isEditing ? "update" : "add"} payment method`
-        );
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || "Please check the details and try again");
+      }
 
       toast.success(
         `Payment method ${isEditing ? "updated" : "added"} successfully!`
@@ -126,11 +126,7 @@ export default function PaymentMethodManager() {
       setIsEditing(false);
     } catch (error) {
       console.error(error);
-      toast.error(
-        `Failed to ${isEditing ? "update" : "add"} payment method: ${
-          error.message
-        }`
-      );
+      toast.error(error.message);
     } finally {
       setLoading(false);
     }
@@ -151,9 +147,12 @@ export default function PaymentMethodManager() {
         body: JSON.stringify({ id: methodToDelete }),
       });
 
-      if (!response.ok) throw new Error("Failed to delete payment method");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Failed to delete payment method");
 
-      toast.success("Payment method deleted successfully!");
+      // A method that old orders point at is switched off instead of deleted.
+      if (result.deactivated) toast.info(result.message);
+      else toast.success("Payment method deleted successfully!");
       fetchPaymentMethods();
     } catch (error) {
       console.error(error);
@@ -192,12 +191,12 @@ export default function PaymentMethodManager() {
   return (
     <div className="container mx-auto p-6 max-w-7xl min-h-screen">
       <Card className="shadow-2xl border-none rounded-2xl overflow-hidden">
-        <CardHeader className="bg-gradient-to-r from-gray-800 to-gray-600 p-6">
-          <CardTitle className="text-2xl font-bold text-white tracking-tight">
+        <CardHeader className="border-b bg-white dark:bg-gray-900 p-6">
+          <CardTitle className="text-2xl font-bold text-gray-900 dark:text-gray-100 tracking-tight">
             Payment Method Manager
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-6 bg-white">
+        <CardContent className="p-6 bg-white dark:bg-gray-900">
           <form
             onSubmit={handleAddOrUpdate}
             className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8"
@@ -209,7 +208,7 @@ export default function PaymentMethodManager() {
               onChange={(e) =>
                 setCurrentMethod({ ...currentMethod, name: e.target.value })
               }
-              className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+              className="border-gray-300 dark:border-gray-600 focus:ring-primary rounded-lg shadow-sm"
               disabled={loading}
               aria-label="Payment method name"
             />
@@ -223,7 +222,7 @@ export default function PaymentMethodManager() {
                   accountNumber: e.target.value,
                 })
               }
-              className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+              className="border-gray-300 dark:border-gray-600 focus:ring-primary rounded-lg shadow-sm"
               disabled={loading}
               aria-label="Account number"
             />
@@ -236,7 +235,7 @@ export default function PaymentMethodManager() {
                   instructions: e.target.value,
                 })
               }
-              className="col-span-1 md:col-span-2 border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
+              className="col-span-1 md:col-span-2 border-gray-300 dark:border-gray-600 focus:ring-primary rounded-lg shadow-sm"
               disabled={loading}
               aria-label="Payment instructions"
             />
@@ -359,7 +358,7 @@ export default function PaymentMethodManager() {
                     <TableRow>
                       <TableCell
                         colSpan={6}
-                        className="text-center text-gray-500 py-8"
+                        className="text-center text-gray-500 dark:text-gray-400 py-8"
                       >
                         No payment methods found.
                       </TableCell>

@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/user";
+import { placeCustomerOrder } from "@/lib/order-create";
+
+// POST /api/orders — place an order from the signed-in customer's cart.
+export async function POST(request) {
+  return placeCustomerOrder(request);
+}
 
 export async function GET(request) {
   const user = await getCurrentUser();
@@ -12,8 +18,8 @@ export async function GET(request) {
   const userId = user.id;
 
   const { searchParams } = new URL(request.url);
-  const page = parseInt(searchParams.get("page")) || 1;
-  const pageSize = parseInt(searchParams.get("pageSize")) || 10;
+  const page = Math.max(1, parseInt(searchParams.get("page")) || 1);
+  const pageSize = Math.min(50, Math.max(1, parseInt(searchParams.get("pageSize")) || 10));
   const skip = (page - 1) * pageSize;
 
   try {
@@ -28,7 +34,7 @@ export async function GET(request) {
         userId: userId,
       },
       include: {
-        paymentMethod: true,
+        paymentMethod: { select: { id: true, name: true, isCashOnDelivery: true } },
         items: {
           select: {
             quantity: true,

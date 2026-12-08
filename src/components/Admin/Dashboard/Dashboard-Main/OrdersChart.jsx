@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { TrendingUp, Loader2 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { TrendingUp } from "lucide-react";
 import {
   LineChart,
   Line,
@@ -13,7 +12,6 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { format, parseISO } from "date-fns";
-import { Button } from "@/components/ui/button"; // Button is not used anymore
 import {
   Select,
   SelectContent,
@@ -21,21 +19,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import DashboardSection from "./DashboardSection";
 
-// A helper function to aggregate data for the chart
-const processOrdersForChart = (orders) => {
-  const dailyData = {};
-  orders.forEach((order) => {
-    const date = format(parseISO(order.createdAt), "yyyy-MM-dd");
-    if (!dailyData[date]) {
-      dailyData[date] = { date, orders: 0 };
-    }
-    dailyData[date].orders += 1;
-  });
-  return Object.values(dailyData).sort(
-    (a, b) => new Date(a.date) - new Date(b.date)
-  );
-};
+const PERIODS = [
+  { value: "day", label: "Last 24 hours" },
+  { value: "week", label: "Last 7 days" },
+  { value: "month", label: "Last 30 days" },
+];
+
+// One line, in the app's own blue rather than recharts' default teal, so the
+// one chart on this page reads as part of the same product as the rest of it.
+const LINE_COLOR = "#0b72c4";
+
+function aggregateByDay(orders) {
+  const byDay = {};
+  for (const order of orders) {
+    const day = format(parseISO(order.createdAt), "yyyy-MM-dd");
+    byDay[day] = (byDay[day] || 0) + 1;
+  }
+  return Object.entries(byDay)
+    .map(([date, orders]) => ({ date, orders }))
+    .sort((a, b) => new Date(a.date) - new Date(b.date));
+}
 
 export default function OrdersChart() {
   const [loading, setLoading] = useState(true);
@@ -43,86 +49,78 @@ export default function OrdersChart() {
   const [chartData, setChartData] = useState([]);
 
   useEffect(() => {
-    const fetchChartData = async () => {
-      setLoading(true);
-      try {
-        const response = await fetch(
-          `/api/admin/dashboard/orders/charts?period=${period}`
-        );
-        if (!response.ok) {
-          throw new Error("Failed to fetch chart data.");
-        }
-        const data = await response.json();
-        const processedData = processOrdersForChart(data.orders);
-        setChartData(processedData);
-      } catch (error) {
-        console.error("Failed to fetch chart data:", error);
-      } finally {
-        setLoading(false);
-      }
+    let active = true;
+    setLoading(true);
+    fetch(`/api/admin/dashboard/orders/charts?period=${period}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Could not load the chart"))))
+      .then((data) => active && setChartData(aggregateByDay(data.orders)))
+      .catch((e) => console.error("Failed to fetch chart data:", e))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
     };
-
-    fetchChartData();
   }, [period]);
 
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center min-h-[400px]">
-        <Loader2 className="h-10 w-10 animate-spin text-cyan-500" />
-      </div>
-    );
-  }
-
   return (
-    <Card>
-      <CardHeader className="flex flex-row justify-between items-center">
-        <CardTitle className="flex items-center gap-2">
-          <TrendingUp className="h-5 w-5" /> Sales & Order Trends
-        </CardTitle>
-        <Select value={period} onValueChange={setPeriod}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Select period" />
+    <DashboardSection
+      title="Orders over time"
+      icon={TrendingUp}
+      action={
+        <Select value={period} onValueChange={setPeriod} disabled={loading}>
+          <SelectTrigger className="w-40">
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="day">Last 24 Hours</SelectItem>
-            <SelectItem value="week">Last 7 Days</SelectItem>
-            <SelectItem value="month">Last 30 Days</SelectItem>
+            {PERIODS.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
-      </CardHeader>
-      <CardContent className="h-[400px]">
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={chartData}>
-            <CartesianGrid
-              strokeDasharray="3 3"
-              vertical={false}
-              stroke="#ccc"
-            />
-            <XAxis
-              dataKey="date"
-              tickFormatter={(str) => format(parseISO(str), "MMM d")}
-              tickLine={false}
-              axisLine={false}
-              className="text-xs"
-            />
-            <YAxis tickLine={false} axisLine={false} className="text-xs" />
-            <Tooltip
-              labelFormatter={(value) =>
-                `Date: ${format(parseISO(value), "MMM d, yyyy")}`
-              }
-              formatter={(value) => [`${value} Orders`, ""]}
-            />
-            <Line
-              type="monotone"
-              dataKey="orders"
-              stroke="#06B6D4"
-              strokeWidth={2}
-              dot={{ r: 4 }}
-              activeDot={{ r: 6 }}
-            />
-          </LineChart>
-        </ResponsiveContainer>
-      </CardContent>
-    </Card>
+      }
+    >
+      <div className="h-80 p-5">
+        {loading ? (
+          <Skeleton className="h-full w-full" />
+        ) : chartData.length === 0 ? (
+          <div className="flex h-full items-center justify-center text-sm text-gray-500 dark:text-gray-400">
+            No orders in this period
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={chartData}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
+              <XAxis
+                dataKey="date"
+                tickFormatter={(value) => format(parseISO(value), "MMM d")}
+                tickLine={false}
+                axisLine={false}
+                tick={{ fontSize: 12, fill: "#6b7280" }}
+              />
+              <YAxis
+                allowDecimals={false}
+                tickLine={false}
+                axisLine={false}
+                tick={{ fontSize: 12, fill: "#6b7280" }}
+              />
+              <Tooltip
+                labelFormatter={(value) => format(parseISO(value), "d MMM yyyy")}
+                formatter={(value) => [value, "Orders"]}
+                contentStyle={{ fontSize: 13, borderRadius: 8, borderColor: "#e5e7eb" }}
+              />
+              <Line
+                type="monotone"
+                dataKey="orders"
+                stroke={LINE_COLOR}
+                strokeWidth={2}
+                dot={{ r: 3, fill: LINE_COLOR, strokeWidth: 0 }}
+                activeDot={{ r: 5 }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+    </DashboardSection>
   );
 }

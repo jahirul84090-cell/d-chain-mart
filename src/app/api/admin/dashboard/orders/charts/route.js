@@ -10,30 +10,16 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const period = searchParams.get("period");
 
-    let startDate;
-    const now = new Date();
-
-    switch (period) {
-      case "day":
-        startDate = new Date(now.setDate(now.getDate() - 1));
-        break;
-      case "week":
-        startDate = new Date(now.setDate(now.getDate() - 7));
-        break;
-      case "month":
-        startDate = new Date(now.setMonth(now.getMonth() - 1));
-        break;
-      default:
-        // Default to a week if no period is specified
-        startDate = new Date(now.setDate(now.getDate() - 7));
-        break;
-    }
+    const days = { day: 1, week: 7, month: 30 }[period] || 7;
+    const startDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
     const orders = await prisma.order.findMany({
       where: {
         createdAt: {
           gte: startDate,
         },
+        // Cancelled orders are not sales.
+        status: { not: "CANCELLED" },
       },
       select: {
         createdAt: true,
@@ -51,7 +37,5 @@ export async function GET(request) {
       { error: "Failed to fetch chart data." },
       { status: 500 }
     );
-  } finally {
-    await prisma.$disconnect();
   }
 }

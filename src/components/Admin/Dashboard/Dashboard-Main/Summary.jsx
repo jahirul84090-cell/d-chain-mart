@@ -1,17 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import {
-  DollarSign,
-  ShoppingBag,
-  Package,
-  User,
-  Clock,
-  Loader2,
-  Crown,
-  AlertTriangle,
-} from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useEffect, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { AlertTriangle, Banknote, Clock, Crown, Package, ShoppingBag, Users } from "lucide-react";
+
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -20,8 +14,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
 import {
   Select,
   SelectContent,
@@ -29,268 +21,229 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import Image from "next/image";
+import AdminPageHeader from "@/components/Admin/Dashboard/AdminPageHeader";
+import { OrderStatusBadge } from "@/components/others/Allorders";
+import { formatBDT, formatDate, orderNumber } from "@/lib/format";
+import SummarySkeleton from "./SummarySkeleton";
+import DashboardSection from "./DashboardSection";
+
+const PERIODS = [
+  { value: "all-time", label: "All time" },
+  { value: "7days", label: "Last 7 days" },
+  { value: "15days", label: "Last 15 days" },
+  { value: "1month", label: "Last 30 days" },
+];
+
+const LOW_STOCK_AT = 5;
+
+/* ── One number at the top of the dashboard ──────────────────── */
+function Metric({ label, icon: Icon, value, sub }) {
+  return (
+    <Card className="border-gray-200 dark:border-gray-700 shadow-none">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <p className="text-sm text-gray-500 dark:text-gray-400">{label}</p>
+        <Icon className="size-4 text-gray-400 dark:text-gray-500" aria-hidden="true" />
+      </CardHeader>
+      <CardContent>
+        <p className="text-2xl font-semibold tabular-nums text-gray-900 dark:text-gray-100">{value}</p>
+        {sub && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{sub}</p>}
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function Summary() {
   const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState("all-time");
-  const [dashboardData, setDashboardData] = useState({
-    summary: {
-      totalRevenue: 0,
-      totalOrders: 0,
-      totalProducts: 0,
-      totalUsers: 0,
-    },
-    recentOrders: [],
-    topSellingProduct: null,
-    lowStockProducts: [],
-  });
+  const [data, setData] = useState(null);
 
   useEffect(() => {
-    const fetchDashboardData = async () => {
-      setLoading(true);
-      try {
-        const summaryResponse = await fetch(
-          `/api/admin/dashboard/summary?period=${period}`
-        );
-        const summaryData = await summaryResponse.json();
-
-        setDashboardData({
-          summary: {
-            totalRevenue: summaryData.metrics.totalRevenue,
-            totalOrders: summaryData.metrics.totalOrders,
-            totalProducts: summaryData.metrics.totalProducts, // Changed from summaryData.summary.totalProducts
-            totalUsers: summaryData.metrics.totalUsers, // Changed from summaryData.summary.totalUsers
-          },
-          recentOrders: summaryData.orders.slice(0, 4),
-          topSellingProduct: summaryData.topSellingProduct,
-          lowStockProducts: summaryData.lowStockProducts,
-        });
-      } catch (error) {
-        console.error("Failed to fetch dashboard data:", error);
-      } finally {
-        setLoading(false);
-      }
+    let active = true;
+    setLoading(true);
+    fetch(`/api/admin/dashboard/summary?period=${period}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Could not load the dashboard"))))
+      .then((d) => active && setData(d))
+      .catch((e) => console.error("Failed to fetch dashboard data:", e))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
     };
-
-    fetchDashboardData();
   }, [period]);
 
-  const formatCurrency = (amount) => {
-    return new Intl.NumberFormat("en-BD", {
-      style: "currency",
-      currency: "BDT",
-    }).format(amount);
-  };
-
-  const getStatusBadgeVariant = (status) => {
-    switch (status) {
-      case "DELIVERED":
-        return "green";
-      case "SHIPPED":
-        return "blue";
-      case "PROCESSING":
-        return "yellow";
-      case "PENDING":
-        return "orange";
-      default:
-        return "gray";
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center min-h-screen">
-        <Loader2 className="h-10 w-10 animate-spin text-cyan-500" />
-      </div>
-    );
-  }
+  const metrics = data?.metrics || {};
+  const recentOrders = data?.orders?.slice(0, 5) || [];
+  const topProduct = data?.topSellingProduct;
+  // The worst five, so a long list of thin stock does not crowd out a card
+  // meant for a glance, not an audit — the full list lives on Products.
+  const lowStock = (data?.lowStockProducts || []).slice(0, 5);
 
   return (
-    <div className="p-6 space-y-8">
-      <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold tracking-tight">
-          Dashboard Overview
-        </h1>
-        <Select value={period} onValueChange={setPeriod}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Select period" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all-time">All Time</SelectItem>
-            <SelectItem value="7days">Last 7 Days</SelectItem>
-            <SelectItem value="15days">Last 15 Days</SelectItem>
-            <SelectItem value="1month">Last 30 Days</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Dashboard"
+        description="How the shop is doing right now"
+        actions={
+          <Select value={period} onValueChange={setPeriod} disabled={loading}>
+            <SelectTrigger className="w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PERIODS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        }
+      />
 
-      {/* --- Main Metrics --- */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Revenue</CardTitle>
-            <DollarSign className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {formatCurrency(dashboardData.summary.totalRevenue)}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Orders</CardTitle>
-            <ShoppingBag className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {dashboardData.summary.totalOrders}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Total Products
-            </CardTitle>
-            <Package className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {dashboardData.summary.totalProducts}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Users</CardTitle>
-            <User className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {dashboardData.summary.totalUsers}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      {loading ? (
+        <SummarySkeleton />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Metric
+              label="Revenue received"
+              icon={Banknote}
+              value={formatBDT(metrics.totalRevenue)}
+              sub={[
+                metrics.emiRevenue > 0 ? `${formatBDT(metrics.emiRevenue)} from EMI` : null,
+                metrics.pendingRevenue > 0 ? `${formatBDT(metrics.pendingRevenue)} awaiting payment` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "No orders in this period"}
+            />
+            <Metric label="Orders" icon={ShoppingBag} value={metrics.totalOrders ?? 0} />
+            <Metric label="Products" icon={Package} value={metrics.totalProducts ?? 0} />
+            <Metric label="Customers" icon={Users} value={metrics.totalUsers ?? 0} />
+          </div>
 
-      <Separator />
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* --- Top Selling Product --- */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Crown className="h-5 w-5 text-yellow-500" /> Top Selling Product
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-center gap-4">
-            {dashboardData.topSellingProduct ? (
-              <>
-                <Image
-                  src={dashboardData.topSellingProduct.image.url}
-                  alt={dashboardData.topSellingProduct.name}
-                  width={80}
-                  height={80}
-                  className="rounded-md object-cover"
-                />
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold">
-                    {dashboardData.topSellingProduct.name}
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Sold: {dashboardData.topSellingProduct.quantitySold} units
-                  </p>
-                </div>
-              </>
-            ) : (
-              <p className="text-muted-foreground">No orders in this period.</p>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* --- Low Stock Products --- */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-red-500" /> Low Stock
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Product</TableHead>
-                  <TableHead className="text-right">Stock</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {dashboardData.lowStockProducts.length > 0 ? (
-                  dashboardData.lowStockProducts.map((product) => (
-                    <TableRow key={product.id}>
-                      <TableCell>{product.name}</TableCell>
-                      <TableCell className="text-right font-medium text-red-500">
-                        {product.stockAmount}
-                      </TableCell>
-                    </TableRow>
-                  ))
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <DashboardSection title="Best seller" icon={Crown}>
+              <div className="p-5">
+                {topProduct ? (
+                  <div className="flex items-center gap-4">
+                    <div className="relative size-16 shrink-0 overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60">
+                      <Image
+                        src={topProduct.image?.url || "/placeholder.png"}
+                        alt={topProduct.name}
+                        fill
+                        sizes="64px"
+                        className="object-contain p-1.5"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-gray-900 dark:text-gray-100">{topProduct.name}</p>
+                      <p className="mt-0.5 text-sm tabular-nums text-gray-500 dark:text-gray-400">
+                        {topProduct.quantitySold} sold in this period
+                      </p>
+                    </div>
+                  </div>
                 ) : (
-                  <TableRow>
-                    <TableCell
-                      colSpan={2}
-                      className="text-center text-muted-foreground"
-                    >
-                      All products are well-stocked.
-                    </TableCell>
-                  </TableRow>
+                  <p className="text-sm text-gray-500 dark:text-gray-400">No orders in this period</p>
                 )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </div>
+              </div>
+            </DashboardSection>
 
-      <Separator />
+            <DashboardSection title="Low stock" icon={AlertTriangle}>
+              {lowStock.length === 0 ? (
+                <p className="px-5 py-6 text-sm text-gray-500 dark:text-gray-400">
+                  Every product has enough stock
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-50 hover:dark:bg-gray-800/60">
+                      <TableHead>Product</TableHead>
+                      <TableHead className="text-right">Stock</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {lowStock.map((product) => (
+                      <TableRow key={product.id} className="hover:bg-gray-50/70 hover:dark:bg-gray-800/70">
+                        <TableCell className="min-w-0">
+                          <Link
+                            href={`/dashboard/product/edit/${product.id}`}
+                            className="block truncate font-medium text-gray-900 dark:text-gray-100 hover:text-primary"
+                          >
+                            {product.name}
+                          </Link>
+                        </TableCell>
+                        <TableCell
+                          className={`text-right tabular-nums ${
+                            product.stockAmount === 0
+                              ? "font-medium text-red-600"
+                              : product.stockAmount <= LOW_STOCK_AT
+                              ? "font-medium text-amber-700"
+                              : "text-gray-500 dark:text-gray-400"
+                          }`}
+                        >
+                          {product.stockAmount}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </DashboardSection>
+          </div>
 
-      {/* --- Recent Orders Table --- */}
-      <div className="grid grid-cols-1 lg:grid-cols-1 gap-8">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Clock className="h-5 w-5" /> Recent Orders
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Order ID</TableHead>
-                  <TableHead>Customer</TableHead>
-                  <TableHead>Total</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {dashboardData.recentOrders.map((order) => (
-                  <TableRow key={order.id}>
-                    <TableCell className="font-medium text-xs">
-                      {order.id.slice(0, 8)}...
-                    </TableCell>
-                    <TableCell>{order.user.name}</TableCell>
-                    <TableCell>{formatCurrency(order.orderTotal)}</TableCell>
-                    <TableCell>
-                      <Badge variant={getStatusBadgeVariant(order.status)}>
-                        {order.status}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </div>
+          <DashboardSection
+            title="Recent orders"
+            icon={Clock}
+            action={
+              <Link href="/dashboard/order/manage" className="text-sm text-primary hover:underline">
+                View all
+              </Link>
+            }
+          >
+            {recentOrders.length === 0 ? (
+              <p className="px-5 py-6 text-sm text-gray-500 dark:text-gray-400">No orders in this period</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-50 hover:dark:bg-gray-800/60">
+                      <TableHead>Order</TableHead>
+                      <TableHead>Customer</TableHead>
+                      <TableHead>Placed</TableHead>
+                      <TableHead className="text-right">Total</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {recentOrders.map((order) => (
+                      <TableRow key={order.id} className="hover:bg-gray-50/70 hover:dark:bg-gray-800/70">
+                        <TableCell>
+                          <Link
+                            href={`/dashboard/order/${order.id}`}
+                            className="font-medium text-primary hover:underline"
+                          >
+                            {orderNumber(order.id)}
+                          </Link>
+                        </TableCell>
+                        <TableCell className="text-gray-900 dark:text-gray-100">
+                          {order.user?.name || "—"}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-sm tabular-nums text-gray-500 dark:text-gray-400">
+                          {formatDate(order.createdAt, { withTime: true })}
+                        </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums text-gray-900 dark:text-gray-100">
+                          {formatBDT(order.orderTotal)}
+                        </TableCell>
+                        <TableCell>
+                          <OrderStatusBadge status={order.status} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </DashboardSection>
+        </>
+      )}
     </div>
   );
 }

@@ -2,207 +2,160 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import useEmblaCarousel from "embla-carousel-react";
 import Autoplay from "embla-carousel-autoplay";
-import Link from "next/link";
-import { motion } from "framer-motion";
+import { Button } from "@/components/ui/button";
+import { formatBDT } from "@/lib/format";
 
-// Animation variants for the text content
-const contentVariants = {
-  hidden: { opacity: 0, y: 50 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: 0.8,
-      ease: "easeOut",
-      staggerChildren: 0.1,
-    },
-  },
-};
+const ARROW_CLASS =
+  "absolute top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-gray-200 bg-white/95 text-gray-700 shadow-md transition hover:text-primary md:flex";
 
-// Animation variants for individual text elements (h1, p, div)
-const itemVariants = {
-  hidden: { opacity: 0, y: 20 },
-  visible: { opacity: 1, y: 0 },
-};
-
-// Updated DotButton for primary theme consistency
-const DotButton = ({ selected, onClick }) => (
-  <button
-    className={`w-2.5 h-2.5 rounded-full mx-1.5 transition-all duration-300 ring-2 ring-white/70 ${
-      selected
-        ? "bg-primary scale-125 ring-offset-2 ring-offset-black/50"
-        : "bg-gray-300/70 hover:bg-white/90"
-    }`}
-    onClick={onClick}
-    aria-label="Go to slide"
-  />
-);
-
+/**
+ * Homepage banner: one promoted product per slide, text on the left and the
+ * product photo on the right (stacked on phones). The photo is shown whole
+ * (never cropped) on a light background so ordinary product photos look right.
+ */
 export default function HeroSection({ sliderProducts }) {
-  const autoplayOptions = useRef({ delay: 5000, stopOnInteraction: true });
-  const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true }, [
-    Autoplay(autoplayOptions.current),
-  ]);
+  const autoplay = useRef(Autoplay({ delay: 6000, stopOnInteraction: true, stopOnMouseEnter: true }));
+  const [emblaRef, emblaApi] = useEmblaCarousel({ loop: sliderProducts.length > 1 }, [autoplay.current]);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  // Bumped on every slide change (even back to a slide seen before), so the
+  // text's `key` always changes and the fade/slide-in below replays instead
+  // of only ever playing once on mount.
+  const [selectCount, setSelectCount] = useState(0);
 
   const onSelect = useCallback(() => {
-    if (!emblaApi) return;
-    setSelectedIndex(emblaApi.selectedScrollSnap());
+    if (emblaApi) {
+      setSelectedIndex(emblaApi.selectedScrollSnap());
+      setSelectCount((n) => n + 1);
+    }
   }, [emblaApi]);
 
   useEffect(() => {
-    const handleResize = () => {
-      let vh = window.innerHeight * 0.01;
-      document.documentElement.style.setProperty("--vh", `${vh}px`);
-    };
-
-    handleResize();
-    window.addEventListener("resize", handleResize);
-
-    if (!emblaApi) return;
+    if (!emblaApi) return undefined;
     onSelect();
     emblaApi.on("select", onSelect);
     emblaApi.on("reInit", onSelect);
-
     return () => {
       emblaApi.off("select", onSelect);
       emblaApi.off("reInit", onSelect);
-      window.removeEventListener("resize", handleResize);
     };
   }, [emblaApi, onSelect]);
 
-  const scrollPrev = useCallback(
-    () => emblaApi && emblaApi.scrollPrev(),
-    [emblaApi]
-  );
-  const scrollNext = useCallback(
-    () => emblaApi && emblaApi.scrollNext(),
-    [emblaApi]
-  );
+  const scrollPrev = useCallback(() => emblaApi && emblaApi.scrollPrev(), [emblaApi]);
+  const scrollNext = useCallback(() => emblaApi && emblaApi.scrollNext(), [emblaApi]);
+  const many = sliderProducts.length > 1;
 
   return (
-    <div
-      className="w-full relative overflow-hidden"
-      style={{ height: "90vh", minHeight: "600px" }}
-    >
-      {/* Slider */}
-      <div
-        className="embla__viewport h-full"
-        ref={emblaRef}
-        role="region"
-        aria-roledescription="carousel"
-        aria-label="Product and promotion gallery"
-      >
-        <div className="embla__container h-full flex" aria-live="polite">
-          {sliderProducts.map((slide, index) => (
-            <div
-              className="embla__slide flex-[0_0_100%] h-full relative"
-              key={slide.id}
-            >
-              {/* Background Image - Use motion.div wrapper for hover animation */}
-              <motion.div
-                className="absolute inset-0"
-                whileHover={{ scale: 1.05 }} // Subtle zoom on hover
-                transition={{ duration: 0.5, ease: "easeInOut" }}
-              >
-                <Image
-                  src={slide.mainImage}
-                  alt={slide.name}
-                  fill
-                  priority
-                  className="object-cover object-center"
-                />
-              </motion.div>
-
-              {/* Darker, softer overlay for better text contrast */}
-              <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/30 to-transparent"></div>
-
-              {/* Text Content - Apply entrance animation via motion.div */}
-              <motion.div
-                className="absolute inset-0 flex items-center px-8 md:px-24"
-                initial="hidden"
-                animate={index === selectedIndex ? "visible" : "hidden"} // Only animate content if slide is active
-                variants={contentVariants}
-              >
-                <div className="max-w-3xl text-white space-y-7 z-10">
-                  {/* Title */}
-                  <motion.h1
-                    className="text-5xl lg:text-7xl font-extrabold leading-tight tracking-tight drop-shadow-lg"
-                    variants={itemVariants}
-                  >
-                    {slide.name}
-                  </motion.h1>
-
-                  {/* Description */}
-                  <motion.p
-                    className="text-xl md:text-2xl text-gray-100 font-light drop-shadow"
-                    variants={itemVariants}
-                  >
-                    {slide.shortDescription}
-                  </motion.p>
-
-                  {/* Button and Price */}
-                  <motion.div
-                    className="flex flex-col sm:flex-row items-start gap-6 pt-6"
-                    variants={itemVariants}
-                  >
-                    <Link href={`/${slide.slug}`} legacyBehavior passHref>
-                      <Button className="w-fit bg-primary text-primary-foreground px-10 py-3 md:py-7 rounded-lg text-lg font-bold uppercase tracking-wider shadow-xl hover:bg-primary/90 transition-all duration-300 ring-2 ring-transparent hover:ring-white/50">
-                        Shop Now
-                      </Button>
-                    </Link>
-
-                    {/* Price styling refined for emphasis */}
-                    <div className="flex items-center text-white font-sans">
-                      <span className="text-4xl font-extrabold">
-                        ৳{slide.price}
-                      </span>
-                      {slide.oldPrice && (
-                        <span className="line-through text-gray-400 text-xl ml-4 opacity-80">
-                          ৳{slide.oldPrice}
+    <section className="container mx-auto" aria-roledescription="carousel" aria-label="Featured offers">
+      <div className="relative overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-sky-50 via-white to-blue-100">
+        <div className="overflow-hidden" ref={emblaRef}>
+          <div className="flex">
+            {sliderProducts.map((slide, index) => {
+              const onSale = Number(slide.oldPrice) > Number(slide.price);
+              return (
+                <div
+                  key={slide.id}
+                  className="min-w-0 flex-[0_0_100%]"
+                  role="group"
+                  aria-roledescription="slide"
+                  aria-label={`${index + 1} of ${sliderProducts.length}`}
+                >
+                  <div className="grid items-center gap-2 md:h-[420px] md:grid-cols-2 lg:h-[460px]">
+                    {/* Text. Keyed to selectCount so the entrance animation
+                        replays every time this slide becomes active again,
+                        not just once on mount. */}
+                    <div
+                      key={index === selectedIndex ? `active-${selectCount}` : "inactive"}
+                      className="order-2 px-5 pb-10 pt-2 text-center motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:duration-700 md:order-1 md:py-10 md:pl-16 md:pr-4 md:text-left lg:pl-20"
+                    >
+                      {onSale && (
+                        <span className="inline-block rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white">
+                          Save {formatBDT(slide.oldPrice - slide.price)}
                         </span>
                       )}
+                      {/* h2: the page already has one h1 */}
+                      <h2 className="mt-3 line-clamp-2 text-2xl font-bold leading-tight tracking-tight text-gray-900 sm:text-3xl lg:text-4xl">
+                        {slide.name}
+                      </h2>
+                      {slide.shortdescription && (
+                        <p className="mt-3 line-clamp-2 text-sm text-gray-600 md:text-base">
+                          {slide.shortdescription}
+                        </p>
+                      )}
+                      <div className="mt-4 flex items-baseline justify-center gap-3 md:justify-start">
+                        <span className="text-2xl font-extrabold text-gray-900 sm:text-3xl">
+                          {formatBDT(slide.price)}
+                        </span>
+                        {onSale && (
+                          <span className="text-base text-gray-500 line-through">
+                            {formatBDT(slide.oldPrice)}
+                          </span>
+                        )}
+                      </div>
+                      <Button asChild className="mt-5 h-11 rounded-lg px-7 text-sm font-semibold">
+                        <Link href={`/${slide.slug}`} aria-label={`Shop now: ${slide.name}`}>
+                          Shop Now
+                        </Link>
+                      </Button>
                     </div>
-                  </motion.div>
+
+                    {/* Photo */}
+                    <Link
+                      href={`/${slide.slug}`}
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      className="relative order-1 block h-56 sm:h-72 md:order-2 md:h-full"
+                    >
+                      <Image
+                        src={slide.mainImage || "/placeholder.png"}
+                        alt={slide.name}
+                        fill
+                        // Only the first slide is visible on load; the rest lazy-load.
+                        priority={index === 0}
+                        sizes="(max-width: 768px) 100vw, 640px"
+                        className="object-contain p-5 mix-blend-multiply md:p-8"
+                      />
+                    </Link>
+                  </div>
                 </div>
-              </motion.div>
-            </div>
-          ))}
+              );
+            })}
+          </div>
         </div>
-      </div>
 
-      {/* Navigation Arrows */}
-      <div className="absolute inset-x-0 top-1/2 z-20 flex -translate-y-1/2 justify-between px-4 md:px-10">
-        <Button
-          onClick={scrollPrev}
-          className="p-3 md:p-4 rounded-full bg-black/40 backdrop-blur-sm text-white hover:bg-black/60 transition-colors duration-300 shadow-xl opacity-75 hover:opacity-100"
-          aria-label="Previous Slide"
-        >
-          <ChevronLeft className="h-6 w-6 md:h-8 md:w-8" />
-        </Button>
-        <Button
-          onClick={scrollNext}
-          className="p-3 md:p-4 rounded-full bg-black/40 backdrop-blur-sm text-white hover:bg-black/60 transition-colors duration-300 shadow-xl opacity-75 hover:opacity-100"
-          aria-label="Next Slide"
-        >
-          <ChevronRight className="h-6 w-6 md:h-8 md:w-8" />
-        </Button>
+        {many && (
+          <>
+            <button type="button" onClick={scrollPrev} aria-label="Previous slide" className={`${ARROW_CLASS} left-3`}>
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <button type="button" onClick={scrollNext} aria-label="Next slide" className={`${ARROW_CLASS} right-3`}>
+              <ChevronRight className="h-5 w-5" />
+            </button>
+            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-1.5">
+              {sliderProducts.map((slide, index) => (
+                <button
+                  key={slide.id}
+                  type="button"
+                  onClick={() => emblaApi && emblaApi.scrollTo(index)}
+                  aria-label={`Go to slide ${index + 1}`}
+                  aria-current={index === selectedIndex}
+                  // The active dot stretches to a pill. width is the one
+                  // thing that can carry that (there is no transform that
+                  // widens a 2px dot without squashing it), and four dots
+                  // make the layout cost nothing. 200ms ease-in-out, since
+                  // this is movement on screen rather than an entrance.
+                  className={`h-2 rounded-full transition-[width,background-color] duration-200 ease-in-out ${
+                    index === selectedIndex ? "w-6 bg-primary" : "w-2 bg-gray-400/70 hover:bg-gray-500"
+                  }`}
+                />
+              ))}
+            </div>
+          </>
+        )}
       </div>
-
-      {/* Dots */}
-      <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20 flex p-2 rounded-full bg-black/20 backdrop-blur-[1px]">
-        {sliderProducts.map((_, index) => (
-          <DotButton
-            key={index}
-            selected={index === selectedIndex}
-            onClick={() => emblaApi.scrollTo(index)}
-          />
-        ))}
-      </div>
-    </div>
+    </section>
   );
 }

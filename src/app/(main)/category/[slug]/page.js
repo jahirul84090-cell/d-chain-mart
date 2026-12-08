@@ -1,9 +1,10 @@
+import MergedProductCard from "@/components/productCard/MargedProductCard";
+import { PRODUCT_GRID } from "@/components/productCard/ProductCardSkeleton";
 import Link from "next/link";
 import Image from "next/image";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import {
-  ArrowLeft,
   ArrowRight,
   BadgeCheck,
   CreditCard,
@@ -14,19 +15,15 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import { productListJsonLd, toJsonLd } from "@/lib/jsonld";
+import { SITE_NAME as siteName, SITE_URL as siteUrl } from "@/lib/site";
+import { findSlugRedirect } from "@/lib/slug-redirect";
 
+// Rendered per request: the page depends on ?page= and on live stock.
 export const dynamic = "force-dynamic";
 
 const PRODUCTS_PER_PAGE = 24;
 
-const siteName = process.env.SITE_NAME || "D Chin Mart";
-
-const siteUrl = (
-  process.env.BASE_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  "https://dchinmart.com"
-).replace(/\/+$/, "");
 
 const formatPrice = (price) => {
   const value = Number(price);
@@ -41,13 +38,24 @@ const makeAbsoluteUrl = (url) => {
   return `${siteUrl}/${url}`;
 };
 
-const getProductImage = (product) => {
-  const firstImage =
-    product?.images?.[0]?.url ||
-    product?.mainImage ||
-    product?.imageUrls?.split(",")?.[0];
+// Main image first; relative paths stay relative for <Image>.
+const getProductImage = (product) =>
+  product?.mainImage || product?.images?.[0]?.url || "/placeholder.png";
 
-  return makeAbsoluteUrl(firstImage) || `${siteUrl}/og-default.png`;
+// A renamed category keeps its old URL alive with a permanent redirect;
+// anything else that is missing is a real HTTP 404.
+async function redirectOrNotFound(slug, page) {
+  const movedTo = await findSlugRedirect("category", slug);
+  if (movedTo) {
+    permanentRedirect(`/category/${encodeURIComponent(movedTo)}${page > 1 ? `?page=${page}` : ""}`);
+  }
+  notFound();
+}
+
+// Page number from the query string: whole numbers from 1 only.
+const readPage = (value) => {
+  const page = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isInteger(page) && page >= 1 ? page : 1;
 };
 
 const getCategory = async (slug, page) => {
@@ -103,7 +111,7 @@ export async function generateMetadata({ params, searchParams }) {
   const { slug } = await params;
   const query = await searchParams;
 
-  const page = Math.max(1, Number(query?.page) || 1);
+  const page = readPage(query?.page);
 
   const category = await prisma.category.findUnique({
     where: { slug },
@@ -111,26 +119,46 @@ export async function generateMetadata({ params, searchParams }) {
       name: true,
       slug: true,
       imageUrl: true,
+      // Only products customers can actually see are counted.
+      _count: { select: { products: { where: { isActive: true } } } },
+      products: {
+        where: { isActive: true },
+        select: { name: true, price: true },
+        orderBy: { createdAt: "desc" },
+        take: 3,
+      },
     },
   });
 
-  if (!category) {
-    return {
-      title: "Category Not Found",
-      description: "The category you are looking for does not exist.",
-      robots: {
-        index: false,
-        follow: false,
-      },
-    };
-  }
+  // Makes the response a real 404 (or a redirect) instead of a "soft 404".
+  if (!category) await redirectOrNotFound(slug, page);
+
+  const productCount = category._count.products;
+  const totalPages = Math.max(1, Math.ceil(productCount / PRODUCTS_PER_PAGE));
+  if (page > totalPages) notFound();
 
   const title =
     page > 1
-      ? `${category.name} Price in Bangladesh - Page ${page} `
-      : `${category.name} Price in Bangladesh `;
+      ? `${category.name} Price in Bangladesh - Page ${page}`
+      : `${category.name} Price in Bangladesh`;
 
-  const description = `Shop ${category.name} products online at ${siteName} Bangladesh. Find latest prices, best deals, cash on delivery and EMI facilities.`;
+  // A description written from this category's own products, so every
+  // category page has different text in search results.
+  const examples = category.products.map((p) => p.name).slice(0, 2).join(", ");
+  const lowest = category.products.length
+    ? Math.min(...category.products.map((p) => Number(p.price)).filter(Number.isFinite))
+    : null;
+  const description =
+    productCount > 0
+      ? `Shop ${productCount} ${category.name} product${productCount === 1 ? "" : "s"} at ${siteName}${
+          examples ? `, including ${examples}` : ""
+        }. ${
+          Number.isFinite(lowest) ? `Prices from ৳${lowest.toLocaleString("en-BD")}. ` : ""
+        }Cash on delivery and EMI across Bangladesh.`.slice(0, 300)
+      : `${category.name} at ${siteName} Bangladesh. New products are added regularly; cash on delivery and EMI available.`;
+
+  // A category with nothing to buy should not appear in search results.
+  const indexable = productCount > 0;
 
   const canonical =
     page > 1
@@ -161,10 +189,10 @@ export async function generateMetadata({ params, searchParams }) {
     },
 
     robots: {
-      index: true,
+      index: indexable,
       follow: true,
       googleBot: {
-        index: true,
+        index: indexable,
         follow: true,
         "max-image-preview": "large",
         "max-snippet": -1,
@@ -198,31 +226,20 @@ export async function generateMetadata({ params, searchParams }) {
   };
 }
 
-export async function generateStaticParams() {
-  const categories = await prisma.category.findMany({
-    select: {
-      slug: true,
-    },
-  });
-
-  return categories.map((category) => ({
-    slug: category.slug,
-  }));
-}
-
 export default async function CategoryProductsPage({ params, searchParams }) {
   const { slug } = await params;
   const query = await searchParams;
 
-  const page = Math.max(1, Number(query?.page) || 1);
+  const page = readPage(query?.page);
 
   const category = await getCategory(slug, page);
 
   if (!category) {
-    notFound();
+    await redirectOrNotFound(slug, page);
   }
 
-  if (page > category.totalPages && category.totalProducts > 0) {
+  // Pages past the end (for any category, empty or not) do not exist.
+  if (page > category.totalPages) {
     notFound();
   }
 
@@ -290,218 +307,143 @@ export default async function CategoryProductsPage({ params, searchParams }) {
     },
   };
 
-  const itemListJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "ItemList",
-    "@id": `${pageUrl}#itemlist`,
+  const itemListJsonLd = productListJsonLd({
+    products: category.products,
+    pageUrl,
     name: `${category.name} Products`,
-    url: pageUrl,
-    numberOfItems: category.products.length,
-    itemListElement: category.products.map((product, index) => ({
-      "@type": "ListItem",
-      position: (page - 1) * PRODUCTS_PER_PAGE + index + 1,
-      url: `${siteUrl}/product/${product.slug}`,
-      name: product.name,
-      item: {
-        "@type": "Product",
-        name: product.name,
-        url: `${siteUrl}/product/${product.slug}`,
-        image: getProductImage(product),
-        category: category.name,
-        offers: {
-          "@type": "Offer",
-          priceCurrency: "BDT",
-          price: String(product.price || 0),
-          availability:
-            Number(product.stockAmount ?? 0) > 0
-              ? "https://schema.org/InStock"
-              : "https://schema.org/OutOfStock",
-          itemCondition: "https://schema.org/NewCondition",
-          seller: {
-            "@type": "Organization",
-            name: siteName,
-          },
-        },
-      },
-    })),
-  };
+    offset: (page - 1) * PRODUCTS_PER_PAGE,
+  });
+
 
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(breadcrumbJsonLd),
+          __html: toJsonLd(breadcrumbJsonLd),
         }}
       />
 
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(collectionJsonLd),
+          __html: toJsonLd(collectionJsonLd),
         }}
       />
 
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify(itemListJsonLd),
-        }}
-      />
+      {itemListJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: toJsonLd(itemListJsonLd) }}
+        />
+      )}
 
-      <section className="bg-slate-50">
-        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-          <Link
-            href="/category"
-            className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-slate-600 transition hover:text-[#2ea7f2]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Categories
-          </Link>
+      <section className="bg-background">
+        {/* A real trail, matching the product page and the BreadcrumbList this
+            page already sends to search engines. */}
+        <div className="border-b border-border">
+          <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+            <nav aria-label="Breadcrumb">
+              <ol className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap text-xs text-muted-foreground">
+                <li><Link href="/" className="transition-colors hover:text-primary">Home</Link></li>
+                <li aria-hidden="true"><ChevronRight className="size-3 shrink-0" /></li>
+                <li><Link href="/category" className="transition-colors hover:text-primary">Categories</Link></li>
+                <li aria-hidden="true"><ChevronRight className="size-3 shrink-0" /></li>
+                <li aria-current="page" className="truncate font-medium text-foreground">
+                  {category.name}
+                </li>
+              </ol>
+            </nav>
+          </div>
+        </div>
 
-          <div className="relative overflow-hidden rounded-[2rem] bg-[#07111f] p-8 text-white shadow-xl sm:p-10 lg:p-12">
-            <div className="absolute -right-20 -top-20 h-72 w-72 rounded-full bg-[#2ea7f2]/20 blur-3xl" />
-            <div className="absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-blue-500/10 blur-3xl" />
+        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          <h1 className="text-2xl font-medium tracking-[-0.01em] sm:text-[28px]">
+            {category.name} price in Bangladesh
+          </h1>
 
-            <div className="relative max-w-3xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#2ea7f2]/30 bg-[#2ea7f2]/10 px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#2ea7f2]">
-                <ShoppingBag className="h-4 w-4" />
-                Product Category
-              </div>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
+            Shop {category.name} online at {siteName} Bangladesh with secure
+            checkout, cash on delivery and EMI
+          </p>
 
-              <h1 className="mt-5 text-3xl font-black tracking-tight sm:text-4xl lg:text-5xl">
-                {category.name} Price in Bangladesh
-              </h1>
-
-              <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-300 sm:text-base">
-                Shop {category.name} products online at {siteName} Bangladesh.
-                Find latest products, best prices, secure checkout, cash on
-                delivery and EMI facilities.
-              </p>
-
-              <div className="mt-7 grid gap-3 sm:grid-cols-3">
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <BadgeCheck className="h-5 w-5 text-[#2ea7f2]" />
-                  <p className="mt-2 text-sm font-bold">
-                    {category.totalProducts} Products
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    Showing {category.products.length} on this page
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <Truck className="h-5 w-5 text-[#2ea7f2]" />
-                  <p className="mt-2 text-sm font-bold">Fast Delivery</p>
-                  <p className="text-xs text-slate-400">Across Bangladesh</p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <CreditCard className="h-5 w-5 text-[#2ea7f2]" />
-                  <p className="mt-2 text-sm font-bold">EMI Available</p>
-                  <p className="text-xs text-slate-400">Eligible products</p>
-                </div>
-              </div>
-            </div>
+          <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-muted-foreground">
+            <span className="flex items-center gap-2 tabular-nums">
+              <BadgeCheck className="size-4 shrink-0" aria-hidden="true" />
+              {category.totalProducts} products
+            </span>
+            <span className="flex items-center gap-2">
+              <Truck className="size-4 shrink-0" aria-hidden="true" />
+              Delivery across Bangladesh
+            </span>
+            <span className="flex items-center gap-2">
+              <CreditCard className="size-4 shrink-0" aria-hidden="true" />
+              EMI on eligible products
+            </span>
           </div>
 
           {category.products.length === 0 ? (
-            <div className="mt-8 rounded-3xl border bg-white p-10 text-center shadow-sm">
-              <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#2ea7f2]/10 text-[#2ea7f2]">
+            <div className="mt-6 rounded-xl border border-border p-10 text-center">
+              <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
                 <PackageSearch className="h-10 w-10" />
               </div>
 
-              <h2 className="mt-5 text-2xl font-bold text-slate-900">
+              <h2 className="mt-4 text-base font-medium">
                 No Products Found
               </h2>
 
-              <p className="mt-2 text-sm text-slate-600">
+              <p className="mt-1 text-sm text-muted-foreground">
                 No active products are available in this category right now.
               </p>
 
               <Link
                 href="/allproducts"
-                className="mt-6 inline-flex rounded-xl bg-[#2ea7f2] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#1b92dc]"
+                className="mt-6 inline-flex h-11 items-center rounded-md bg-primary px-6 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 Browse All Products
               </Link>
             </div>
           ) : (
             <>
-              <div className="mt-8 flex flex-col gap-3 rounded-2xl border bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm font-semibold text-slate-700">
+              <div className="mt-6 flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-[13px] tabular-nums text-muted-foreground">
                   Showing{" "}
-                  <span className="text-slate-950">
+                  <span className="tabular-nums text-foreground">
                     {(page - 1) * PRODUCTS_PER_PAGE + 1}-
                     {Math.min(page * PRODUCTS_PER_PAGE, category.totalProducts)}
                   </span>{" "}
                   of{" "}
-                  <span className="text-slate-950">
+                  <span className="tabular-nums text-foreground">
                     {category.totalProducts}
                   </span>{" "}
                   products
                 </p>
 
-                <p className="text-sm font-semibold text-slate-500">
+                <p className="text-[13px] tabular-nums text-muted-foreground">
                   Page {page} of {category.totalPages}
                 </p>
               </div>
 
-              <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {category.products.map((product) => {
-                  const imageUrl = getProductImage(product);
-
-                  return (
-                    <article
-                      key={product.id}
-                      className="group overflow-hidden rounded-3xl border bg-white shadow-sm transition hover:-translate-y-1 hover:border-[#2ea7f2]/40 hover:shadow-xl"
-                    >
-                      <Link href={`/${product.slug}`}>
-                        <div className="relative aspect-square overflow-hidden bg-slate-100">
-                          <Image
-                            src={imageUrl}
-                            alt={`${product.name} price in Bangladesh`}
-                            fill
-                            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                            className="object-cover transition duration-500 group-hover:scale-105"
-                          />
-
-                          <div className="absolute left-3 top-3 rounded-full bg-[#2ea7f2] px-3 py-1 text-xs font-bold text-white">
-                            NEW
-                          </div>
-                        </div>
-                      </Link>
-
-                      <div className="p-5">
-                        <Link href={`/${product.slug}`}>
-                          <h2 className="line-clamp-2 min-h-[3.5rem] text-base font-extrabold leading-7 text-slate-900 transition group-hover:text-[#2ea7f2]">
-                            {product.name}
-                          </h2>
-                        </Link>
-
-
-                        <div className="mt-4 flex items-end justify-between gap-3">
-                          <div>
-                            <p className="text-xs font-semibold text-slate-500">
-                              Price
-                            </p>
-                            <p className="text-xl font-black text-[#2ea7f2]">
-                              ৳ {formatPrice(product.price)}
-                            </p>
-                          </div>
-
-                          <Link
-                            href={`/${product.slug}`}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-700 transition hover:bg-[#2ea7f2] hover:text-white"
-                            aria-label={`View ${product.name}`}
-                          >
-                            <ArrowRight className="h-5 w-5" />
-                          </Link>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+              <div className={`mt-6 ${PRODUCT_GRID}`}>
+                {category.products.map((product) => (
+                  <MergedProductCard
+                    key={product.id}
+                    tags={product.isNewArrival ? "New" : undefined}
+                    // Only what the card needs is sent to the browser.
+                    product={{
+                      id: product.id,
+                      slug: product.slug,
+                      name: product.name,
+                      mainImage: getProductImage(product),
+                      price: product.price,
+                      oldPrice: product.oldPrice,
+                      discount: product.discount,
+                      stockAmount: product.stockAmount,
+                      availableColors: product.availableColors,
+                      availableSizes: product.availableSizes,
+                    }}
+                  />
+                ))}
               </div>
 
               {category.totalPages > 1 && (
@@ -512,7 +454,7 @@ export default async function CategoryProductsPage({ params, searchParams }) {
                   {page > 1 && (
                     <Link
                       href={getPageHref(page - 1)}
-                      className="inline-flex h-11 items-center gap-2 rounded-xl border bg-white px-4 text-sm font-bold text-slate-700 shadow-sm transition hover:border-[#2ea7f2] hover:text-[#2ea7f2]"
+                      className="inline-flex h-10 items-center gap-2 rounded-md border border-border px-4 text-sm font-medium transition-colors hover:bg-muted"
                     >
                       <ChevronLeft className="h-4 w-4" />
                       Previous
@@ -525,8 +467,8 @@ export default async function CategoryProductsPage({ params, searchParams }) {
                     return (
                       <div key={pageNumber} className="flex items-center gap-2">
                         {previousPage && pageNumber - previousPage > 1 && (
-                          <span className="px-2 text-sm font-bold text-slate-400">
-                            ...
+                          <span className="px-2 text-sm text-muted-foreground">
+                            {"…"}
                           </span>
                         )}
 
@@ -534,8 +476,8 @@ export default async function CategoryProductsPage({ params, searchParams }) {
                           href={getPageHref(pageNumber)}
                           className={
                             pageNumber === page
-                              ? "inline-flex h-11 min-w-11 items-center justify-center rounded-xl bg-[#2ea7f2] px-4 text-sm font-black text-white shadow-sm"
-                              : "inline-flex h-11 min-w-11 items-center justify-center rounded-xl border bg-white px-4 text-sm font-bold text-slate-700 shadow-sm transition hover:border-[#2ea7f2] hover:text-[#2ea7f2]"
+                              ? "inline-flex h-10 min-w-10 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium tabular-nums text-primary-foreground"
+                              : "inline-flex h-10 min-w-10 items-center justify-center rounded-md border border-border px-4 text-sm font-medium tabular-nums transition-colors hover:bg-muted"
                           }
                         >
                           {pageNumber}
@@ -547,10 +489,10 @@ export default async function CategoryProductsPage({ params, searchParams }) {
                   {page < category.totalPages && (
                     <Link
                       href={getPageHref(page + 1)}
-                      className="inline-flex h-11 items-center gap-2 rounded-xl border bg-white px-4 text-sm font-bold text-slate-700 shadow-sm transition hover:border-[#2ea7f2] hover:text-[#2ea7f2]"
+                      className="inline-flex h-10 items-center gap-2 rounded-md border border-border px-4 text-sm font-medium transition-colors hover:bg-muted"
                     >
                       Next
-                      <ChevronRight className="h-4 w-4" />
+                      <ChevronRight className="size-4" />
                     </Link>
                   )}
                 </nav>
@@ -558,36 +500,36 @@ export default async function CategoryProductsPage({ params, searchParams }) {
             </>
           )}
 
-          <section className="mt-10 rounded-3xl border bg-white p-6 shadow-sm sm:p-8">
-            <h2 className="text-2xl font-black text-slate-900">
+          <section className="mt-10 rounded-xl border border-border p-5 sm:p-6">
+            <h2 className="text-base font-medium">
               Buy {category.name} Online in Bangladesh
             </h2>
 
-            <p className="mt-4 text-sm leading-7 text-slate-600">
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
               D Chin Mart offers {category.name} products for customers in
               Bangladesh. You can browse latest products, compare prices, check
               product details and order online with secure checkout, cash on
               delivery and EMI support for eligible products.
             </p>
 
-            <div className="mt-6 grid gap-4 sm:grid-cols-3">
-              <div className="rounded-2xl bg-slate-50 p-4">
-                <h3 className="font-bold text-slate-900">Latest Products</h3>
-                <p className="mt-2 text-sm leading-6 text-slate-600">
+            <div className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-3">
+              <div>
+                <h3 className="text-[13px] font-medium">Latest Products</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                   Browse updated {category.name} products and compare options.
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-slate-50 p-4">
-                <h3 className="font-bold text-slate-900">Secure Checkout</h3>
-                <p className="mt-2 text-sm leading-6 text-slate-600">
+              <div>
+                <h3 className="text-[13px] font-medium">Secure Checkout</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                   Order online with a simple and secure checkout process.
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-slate-50 p-4">
-                <h3 className="font-bold text-slate-900">EMI Support</h3>
-                <p className="mt-2 text-sm leading-6 text-slate-600">
+              <div>
+                <h3 className="text-[13px] font-medium">EMI Support</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                   Eligible products may support installment or EMI facilities.
                 </p>
               </div>

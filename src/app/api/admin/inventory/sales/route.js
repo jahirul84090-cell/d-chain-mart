@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/user";
+import { requireStaff } from "@/lib/authCheck";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req) {
   try {
-    const current = await getCurrentUser();
-
-    if (!current) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-    }
+    // Shop inventory is internal business data: staff only.
+    const { user: current, response } = await requireStaff();
+    if (response) return response;
 
     const { searchParams } = new URL(req.url);
 
@@ -17,28 +15,41 @@ export async function GET(req) {
     const productIdParam = searchParams.get("productId");
 
     const where = {
-      ownerId: current.id,
       ...(monthParam ? { month: Number.parseInt(monthParam, 10) } : {}),
       ...(yearParam ? { year: Number.parseInt(yearParam, 10) } : {}),
       ...(productIdParam ? { productId: productIdParam } : {}),
     };
 
-    const sales = await prisma.inventorySale.findMany({
-      where,
-      include: {
-        product: {
-          select: {
-            id: true,
-            brandName: true,
-            model: true,
-            variant: true,
+    // A shop builds up thousands of sales, so the list is paged. Passing no
+    // page returns the first one; the totals below still cover the whole
+    // filtered period, not just the page on screen.
+    const page = Math.max(1, Number.parseInt(searchParams.get("page"), 10) || 1);
+    const limit = Math.min(
+      200,
+      Math.max(1, Number.parseInt(searchParams.get("limit"), 10) || 20)
+    );
+
+    const [sales, total] = await Promise.all([
+      prisma.inventorySale.findMany({
+        where,
+        include: {
+          product: {
+            select: {
+              id: true,
+              brandName: true,
+              model: true,
+              variant: true,
+            },
           },
         },
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-    });
+        orderBy: {
+          createdAt: "desc",
+        },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.inventorySale.count({ where }),
+    ]);
 
     const enriched = sales.map((sale) => {
       const revenue = sale.sellPrice * sale.qty;
@@ -57,23 +68,33 @@ export async function GET(req) {
       };
     });
 
+    // Totals are for the whole period the filters describe, so they are read
+    // from every matching row rather than the page. Only the four numbers the
+    // sums need are selected, which keeps this cheap next to the paged query.
+    const forTotals = await prisma.inventorySale.findMany({
+      where,
+      select: { qty: true, sellPrice: true, buyPrice: true, profit: true },
+    });
+
     const totals = {
       revenue: Number(
-        enriched.reduce((sum, sale) => sum + sale.revenue, 0).toFixed(2)
+        forTotals.reduce((sum, s) => sum + s.sellPrice * s.qty, 0).toFixed(2)
       ),
       cost: Number(
-        enriched.reduce((sum, sale) => sum + sale.cost, 0).toFixed(2)
+        forTotals.reduce((sum, s) => sum + s.buyPrice * s.qty, 0).toFixed(2)
       ),
-      profit: Number(
-        enriched.reduce((sum, sale) => sum + sale.profit, 0).toFixed(2)
-      ),
-      units: enriched.reduce((sum, sale) => sum + sale.qty, 0),
-      count: enriched.length,
+      profit: Number(forTotals.reduce((sum, s) => sum + s.profit, 0).toFixed(2)),
+      units: forTotals.reduce((sum, s) => sum + s.qty, 0),
+      count: forTotals.length,
     };
 
     return NextResponse.json({
       sales: enriched,
       totals,
+      page,
+      pageSize: limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
     });
   } catch (error) {
     console.error("[GET /api/admin/inventory/sales]", error);
@@ -87,13 +108,11 @@ export async function GET(req) {
 
 export async function POST(req) {
   try {
-    const current = await getCurrentUser();
+    // Shop inventory is internal business data: staff only.
+    const { user: current, response } = await requireStaff();
+    if (response) return response;
 
-    if (!current) {
-      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-    }
-
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
 
     const { productId, qty, sellPrice, month, year, note } = body;
 
@@ -148,10 +167,6 @@ export async function POST(req) {
       );
     }
 
-    if (product.ownerId !== current.id) {
-      return NextResponse.json({ error: "Forbidden." }, { status: 403 });
-    }
-
     if (!product.isActive) {
       return NextResponse.json(
         { error: "Product is inactive." },
@@ -159,19 +174,18 @@ export async function POST(req) {
       );
     }
 
-    if (q > product.stock) {
-      return NextResponse.json(
-        {
-          error: `Insufficient stock. Available: ${product.stock}, requested: ${q}.`,
-        },
-        { status: 400 }
-      );
-    }
-
     const profit = Number(((sp - product.buyPrice) * q).toFixed(2));
 
-    const [sale] = await prisma.$transaction([
-      prisma.inventorySale.create({
+    // Stock is taken with a conditional update inside the transaction, so two
+    // sales recorded at the same moment cannot both use the last units.
+    const sale = await prisma.$transaction(async (tx) => {
+      const taken = await tx.inventoryProduct.updateMany({
+        where: { id: productId, isActive: true, stock: { gte: q } },
+        data: { stock: { decrement: q } },
+      });
+      if (taken.count === 0) return null;
+
+      return tx.inventorySale.create({
         data: {
           productId,
           ownerId: current.id,
@@ -181,7 +195,7 @@ export async function POST(req) {
           profit,
           month: m,
           year: y,
-          note: note?.trim() || null,
+          note: String(note ?? "").trim().slice(0, 255) || null,
         },
         include: {
           product: {
@@ -193,17 +207,17 @@ export async function POST(req) {
             },
           },
         },
-      }),
+      });
+    });
 
-      prisma.inventoryProduct.update({
-        where: { id: productId },
-        data: {
-          stock: {
-            decrement: q,
-          },
+    if (!sale) {
+      return NextResponse.json(
+        {
+          error: `Insufficient stock. Available: ${product.stock}, requested: ${q}.`,
         },
-      }),
-    ]);
+        { status: 400 }
+      );
+    }
 
     return NextResponse.json(
       {

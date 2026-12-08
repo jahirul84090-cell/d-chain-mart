@@ -1,7 +1,10 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
+import { Check, Copy, ImageOff } from "lucide-react";
+import { toast } from "react-toastify";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Pagination,
   PaginationContent,
@@ -10,32 +13,31 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@/components/ui/pagination";
-import { toast } from "react-toastify";
-import Image from "next/image";
-import { Skeleton } from "@/components/ui/skeleton";
 
 const ITEMS_PER_PAGE = 20;
 
-export default function GalleryPage() {
+export default function GalleryViewer({ refreshKey = 0 }) {
   const [images, setImages] = useState([]);
   const [totalImages, setTotalImages] = useState(0);
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  // The id of the tile whose URL was just copied, so the tick shows on that
+  // one tile — copying a link is what this page is for, so it gets the
+  // clearest feedback on the page.
+  const [copiedId, setCopiedId] = useState(null);
 
   const totalPages = Math.ceil(totalImages / ITEMS_PER_PAGE);
 
   const fetchImages = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(
-        `/api/upload?page=${page}&limit=${ITEMS_PER_PAGE}`
-      );
+      const response = await fetch(`/api/upload?page=${page}&limit=${ITEMS_PER_PAGE}`);
       const data = await response.json();
-      setImages(data.images);
-      setTotalImages(data.total);
+      setImages(data.images || []);
+      setTotalImages(data.total || 0);
     } catch (error) {
       console.error("Failed to fetch images:", error);
-      toast.error("Failed to fetch images.");
+      toast.error("Could not load the gallery");
     } finally {
       setLoading(false);
     }
@@ -43,103 +45,139 @@ export default function GalleryPage() {
 
   useEffect(() => {
     fetchImages();
-  }, [fetchImages]);
+  }, [fetchImages, refreshKey]);
 
-  const handlePageChange = (newPage) => {
-    if (newPage > 0 && newPage <= totalPages) {
-      setPage(newPage);
+  // A new upload lands on page 1, so go back there to actually see it.
+  useEffect(() => {
+    if (refreshKey > 0) setPage(1);
+  }, [refreshKey]);
+
+  const copyUrl = async (image) => {
+    try {
+      await navigator.clipboard.writeText(image.url);
+      setCopiedId(image.id);
+      setTimeout(() => setCopiedId((id) => (id === image.id ? null : id)), 2000);
+    } catch {
+      toast.error("Could not copy that link");
     }
   };
 
-  const handleImageClick = (imageUrl) => {
-    navigator.clipboard
-      .writeText(imageUrl)
-      .then(() => {
-        toast.success("Image URL copied to clipboard! ✨");
-      })
-      .catch((err) => {
-        console.error("Failed to copy URL:", err);
-        toast.error("Failed to copy URL.");
-      });
-  };
-
   return (
-    <div className="container mx-auto p-4">
-      <h1 className="text-3xl font-bold mb-6 text-center">Image Gallery</h1>
+    <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+      <div className="flex items-center justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
+        <div>
+          <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">Library</h2>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Select an image to copy its link
+          </p>
+        </div>
+        {!loading && totalImages > 0 && (
+          <span className="shrink-0 text-sm text-gray-500 tabular-nums dark:text-gray-400">
+            {totalImages} image{totalImages === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
 
-      {loading ? (
-        <GallerySkeleton count={ITEMS_PER_PAGE} />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {images.length > 0 ? (
-            images.map((image) => (
-              <Card
-                key={image.id}
-                className="aspect-square cursor-pointer hover:shadow-lg transition-shadow"
-                onClick={() => handleImageClick(image.imageUrl)}
-              >
-                <CardContent className="flex items-center justify-center p-0">
+      <div className="p-5">
+        {loading ? (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+            {Array.from({ length: 10 }).map((_, i) => (
+              <Skeleton key={i} className="aspect-square w-full rounded-xl" />
+            ))}
+          </div>
+        ) : images.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
+            <ImageOff className="size-6 text-gray-400 dark:text-gray-500" aria-hidden="true" />
+            <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+              No images yet
+            </p>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Upload one above to get started
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+            {images.map((image) => {
+              const copied = copiedId === image.id;
+              return (
+                <button
+                  key={image.id}
+                  type="button"
+                  onClick={() => copyUrl(image)}
+                  aria-label={`Copy link for ${image.altText || image.title || "image"}`}
+                  className="group relative block aspect-square overflow-hidden rounded-xl border border-gray-200 bg-gray-50 transition-colors hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary dark:border-gray-700 dark:bg-gray-800/60"
+                >
                   <Image
                     src={image.url}
-                    alt={image.altText}
-                    width={500}
-                    height={500}
-                    className="w-full h-full object-cover rounded-lg"
+                    alt={image.altText || image.title || ""}
+                    fill
+                    sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+                    className="object-cover"
                   />
-                </CardContent>
-              </Card>
-            ))
-          ) : (
-            <p className="col-span-full text-center text-gray-500">
-              No images found.
-            </p>
-          )}
-        </div>
-      )}
 
-      {totalPages > 1 && (
-        <Pagination className="mt-8">
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                onClick={() => handlePageChange(page - 1)}
-                aria-disabled={page <= 1}
-              />
-            </PaginationItem>
+                  {/* The copy affordance only appears on hover/focus, so the
+                      photos themselves stay the loudest thing in the grid. */}
+                  <span
+                    className={`absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-gray-900/75 py-1.5 text-xs font-medium text-white transition-opacity ${
+                      copied
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+                    }`}
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="size-3.5" aria-hidden="true" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="size-3.5" aria-hidden="true" />
+                        Copy link
+                      </>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-            {Array.from({ length: totalPages }, (_, i) => {
-              const pageNumber = i + 1;
-              return (
+        {totalPages > 1 && (
+          <Pagination className="mt-6">
+            <PaginationContent>
+              <PaginationItem>
+                <PaginationPrevious
+                  onClick={() => page > 1 && setPage(page - 1)}
+                  aria-disabled={page <= 1}
+                  className={page <= 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                />
+              </PaginationItem>
+
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNumber) => (
                 <PaginationItem key={pageNumber}>
                   <PaginationLink
-                    onClick={() => handlePageChange(pageNumber)}
+                    onClick={() => setPage(pageNumber)}
                     isActive={page === pageNumber}
+                    className="cursor-pointer tabular-nums"
                   >
                     {pageNumber}
                   </PaginationLink>
                 </PaginationItem>
-              );
-            })}
+              ))}
 
-            <PaginationItem>
-              <PaginationNext
-                onClick={() => handlePageChange(page + 1)}
-                aria-disabled={page >= totalPages}
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
-      )}
-    </div>
-  );
-}
-
-function GallerySkeleton({ count }) {
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-      {Array.from({ length: count }).map((_, i) => (
-        <Skeleton key={i} className="aspect-square w-full rounded-lg" />
-      ))}
-    </div>
+              <PaginationItem>
+                <PaginationNext
+                  onClick={() => page < totalPages && setPage(page + 1)}
+                  aria-disabled={page >= totalPages}
+                  className={
+                    page >= totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"
+                  }
+                />
+              </PaginationItem>
+            </PaginationContent>
+          </Pagination>
+        )}
+      </div>
+    </section>
   );
 }

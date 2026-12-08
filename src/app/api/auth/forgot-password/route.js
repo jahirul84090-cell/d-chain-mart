@@ -1,80 +1,63 @@
 import { prisma } from "@/lib/prisma";
 import { sendOtpEmail } from "@/lib/sendOtpEmail";
 import { NextResponse } from "next/server";
+import { createOtp, EMAIL_RE, normalizeEmail, otpRecentlySent } from "@/lib/otp";
+import { limitRequest } from "@/lib/rate-limit";
+
+// Same response whether or not the account exists, so the endpoint cannot be
+// used to discover registered emails.
+const ACCEPTED = {
+  message: "If an account exists for this email, a reset OTP has been sent.",
+};
 
 export async function POST(request) {
   try {
-    const { email } = await request.json();
+    const limited = limitRequest(request, "forgot-password", { limit: 5, windowMs: 15 * 60 * 1000 });
+    if (limited) return limited;
+
+    const body = await request.json().catch(() => ({}));
+    const email = normalizeEmail(body.email);
 
     if (!email) {
       return NextResponse.json({ error: "Email is required" }, { status: 400 });
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json(
-        { error: "Invalid email format" },
-        { status: 400 }
-      );
+    if (!EMAIL_RE.test(email)) {
+      return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
     }
 
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user) {
-      return NextResponse.json(
-        { error: "No account found with this email" },
-        { status: 404 }
-      );
+
+    if (!user || !user.password || !user.emailVerified || user.isBlocked) {
+      return NextResponse.json(ACCEPTED, { status: 200 });
     }
 
-    if (!user.password) {
-      return NextResponse.json(
-        {
-          error: "This account uses Google sign-in and cannot reset a password",
-        },
-        { status: 400 }
-      );
+    // At most one new code per minute; answered like a success so timing of
+    // earlier requests is not exposed either.
+    if (otpRecentlySent(user)) {
+      return NextResponse.json(ACCEPTED, { status: 200 });
     }
 
-    if (!user.emailVerified) {
-      return NextResponse.json(
-        {
-          error: "Email not verified. Please verify your email first.",
-          action: "verify",
-        },
-        { status: 400 }
-      );
-    }
-
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    const otp = createOtp();
 
     await prisma.user.update({
-      where: { email },
-      data: { otpCode, otpExpiresAt },
+      where: { id: user.id },
+      data: otp.fields,
     });
 
     await sendOtpEmail({
       email,
       name: user.name || "User",
-      otpCode,
+      otpCode: otp.code,
       type: "reset",
     });
 
-    console.log("Forgot-password API: Reset OTP sent", {
-      email,
-      timestamp: new Date().toISOString(),
-    });
-    return NextResponse.json(
-      { message: "Password reset OTP sent successfully" },
-      { status: 200 }
-    );
+    return NextResponse.json(ACCEPTED, { status: 200 });
   } catch (error) {
     console.error("Forgot-password API: Error", {
       message: error.message,
       timestamp: new Date().toISOString(),
     });
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

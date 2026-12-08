@@ -6,13 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import {
   Phone,
@@ -24,26 +17,35 @@ import {
   Loader2,
   ExternalLink,
   Clock,
-  ShieldCheck,
   Truck,
   RotateCcw,
   CreditCard,
   HelpCircle,
 } from "lucide-react";
 import { toast } from "react-toastify";
+import {
+  BUSINESS_ADDRESS_LINE,
+  SITE_NAME,
+  SOCIAL_LINKS,
+  SUPPORT_EMAIL,
+  SUPPORT_PHONE,
+  SUPPORT_PHONE_DISPLAY,
+  SUPPORT_WHATSAPP,
+} from "@/lib/site";
 
 export default function ContactClient() {
   const CONTACT = useMemo(
     () => ({
-      brand: "D Chin Mart",
+      brand: SITE_NAME,
       tagline: "Online Shopping & EMI Marketplace in Bangladesh",
-      addressLine1: "Mohonpur,Ramsagor,Dinajpur",
+      addressLine1: BUSINESS_ADDRESS_LINE,
       addressLine2: "Customer Support: 10:00 AM – 10:00 PM",
-      phoneDisplay: "01923363194",
-      phoneRaw: "01923363194",
-      email: "dchinmart@gmail.com",
-      whatsappRaw: "+8801923363194",
-      facebookUrl: "https://www.facebook.com/profile.php?id=61561556205308",
+      phoneDisplay: SUPPORT_PHONE_DISPLAY,
+      phoneRaw: SUPPORT_PHONE,
+      email: SUPPORT_EMAIL,
+      whatsappRaw: SUPPORT_WHATSAPP, // digits only for wa.me links
+      facebookUrl: SOCIAL_LINKS.facebook,
+      mapLink: "https://maps.google.com/?q=D+Chin+Mart+Dinajpur",
       mapEmbedUrl:
         "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d449.9511441598357!2d88.61325374339755!3d25.551392961410816!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x39fb4f00436dab21%3A0x8406adda3a8d896b!2sD%20Chin%20Mart!5e0!3m2!1sen!2sbd!4v1779440147909!5m2!1sen!2sbd",
     }),
@@ -51,6 +53,8 @@ export default function ContactClient() {
   );
 
   const [loading, setLoading] = useState(false);
+  // Spam trap: hidden from people, filled in by bots.
+  const [honeypot, setHoneypot] = useState("");
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -91,20 +95,17 @@ export default function ContactClient() {
     try {
       setLoading(true);
 
-      // Replace with your real API route later:
-      // const res = await fetch("/api/contact", {
-      //   method: "POST",
-      //   headers: { "Content-Type": "application/json" },
-      //   body: JSON.stringify(form),
-      // });
-      //
-      // if (!res.ok) {
-      //   throw new Error("Failed to send message");
-      // }
+      const res = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, website: honeypot }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Could not send your message");
+      }
 
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-
-      toast.success("Thanks! Your message has been sent successfully.");
+      toast.success("Message sent — we reply within 24 hours");
 
       setForm({
         name: "",
@@ -114,7 +115,7 @@ export default function ContactClient() {
         message: "",
       });
     } catch (error) {
-      toast.error("Failed to send message. Please try again.");
+      toast.error(error.message || "Could not send your message, please try again");
     } finally {
       setLoading(false);
     }
@@ -122,85 +123,85 @@ export default function ContactClient() {
 
   const quickSupport = [
     {
-      title: "Order Support",
-      description: "Need help with an order, delivery or payment?",
+      title: "Order support",
+      description: "Help with an order, delivery or payment",
       icon: Truck,
     },
     {
-      title: "Return Help",
-      description: "Questions about return, exchange or refund?",
+      title: "Return help",
+      description: "Questions about a return, exchange or refund",
       icon: RotateCcw,
     },
     {
-      title: "EMI Assistance",
-      description: "Need help with EMI or installment products?",
+      title: "EMI assistance",
+      description: "Help with EMI or instalment products",
       icon: CreditCard,
     },
     {
-      title: "Product Query",
-      description: "Ask before buying mobiles, laptops or electronics.",
+      title: "Product query",
+      description: "Ask before buying mobiles, laptops or electronics",
       icon: HelpCircle,
     },
   ];
 
+  const required = <span className="text-muted-foreground">*</span>;
+
   return (
-    <section className="bg-slate-50">
-      <div className="mx-auto max-w-7xl px-4 py-10 sm:py-14 lg:px-8">
-        <div className="overflow-hidden rounded-3xl bg-[#07111f] px-6 py-10 text-white shadow-xl sm:px-10 lg:px-12">
-          <div className="max-w-3xl">
-            <p className="text-sm font-bold uppercase tracking-wider text-[#2ea7f2]">
-              Contact Support
-            </p>
+    <div className="bg-background text-foreground">
+      {/* Page header */}
+      <div className="border-b border-border">
+        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+          <h1 className="text-2xl font-medium tracking-[-0.01em] sm:text-[28px]">
+            Contact {CONTACT.brand}
+          </h1>
 
-            <h1 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl lg:text-5xl">
-              Contact {CONTACT.brand}
-            </h1>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
+            Questions about an order, delivery, a return or EMI — the support
+            team answers between 10:00 AM and 10:00 PM
+          </p>
 
-            <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-300 sm:text-base">
-              Have questions about orders, delivery, returns, products or EMI?
-              Contact D Chin Mart support and we’ll help you as soon as possible.
-            </p>
-
-            <div className="mt-6 flex flex-wrap gap-3">
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button asChild variant="outline" className="h-10 gap-2 text-sm font-medium">
               <a
                 href={`https://wa.me/${CONTACT.whatsappRaw}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-green-500 px-5 py-3 text-sm font-bold text-white transition hover:bg-green-600"
               >
-                <MessageCircle className="h-4 w-4" />
-                WhatsApp Support
+                <MessageCircle className="size-4 text-muted-foreground" />
+                WhatsApp
               </a>
+            </Button>
 
-              <a
-                href={`tel:${CONTACT.phoneRaw}`}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-bold text-white transition hover:border-[#2ea7f2] hover:text-[#2ea7f2]"
-              >
-                <Phone className="h-4 w-4" />
-                Call Now
+            <Button asChild variant="outline" className="h-10 gap-2 text-sm font-medium">
+              <a href={`tel:${CONTACT.phoneRaw}`}>
+                <Phone className="size-4 text-muted-foreground" />
+                Call
               </a>
-            </div>
+            </Button>
           </div>
         </div>
+      </div>
 
-        <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-          {quickSupport.map((item) => {
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        {/* What support covers. One panel, not four look-alike cards. */}
+        <div className="grid grid-cols-1 divide-y divide-border overflow-hidden rounded-xl border border-border sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4">
+          {quickSupport.map((item, index) => {
             const Icon = item.icon;
 
             return (
               <div
                 key={item.title}
-                className="rounded-2xl border bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+                className={`p-5 ${
+                  index > 0 ? "lg:border-l lg:border-border" : ""
+                } ${index === 1 ? "sm:border-l sm:border-border" : ""} ${
+                  index === 3 ? "sm:border-l sm:border-border" : ""
+                } ${index >= 2 ? "sm:border-t sm:border-border lg:border-t-0" : ""}`}
               >
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2ea7f2]/10 text-[#2ea7f2]">
-                  <Icon className="h-5 w-5" />
-                </div>
+                <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
 
-                <h2 className="mt-4 text-base font-bold text-slate-900">
-                  {item.title}
-                </h2>
+                <h2 className="mt-3 text-[15px] font-medium">{item.title}</h2>
 
-                <p className="mt-2 text-sm leading-6 text-slate-600">
+                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                   {item.description}
                 </p>
               </div>
@@ -208,26 +209,22 @@ export default function ContactClient() {
           })}
         </div>
 
-        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-5">
-          <div className="space-y-6 lg:col-span-2">
-            <Card className="overflow-hidden border-0 shadow-sm">
-              <CardHeader className="bg-white">
-                <CardTitle className="text-xl">Contact Information</CardTitle>
-                <CardDescription>
-                  Quick ways to reach our customer support team.
-                </CardDescription>
-              </CardHeader>
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5 lg:items-start">
+          {/* Contact details */}
+          <div className="lg:col-span-2">
+            <div className="rounded-xl border border-border p-5 sm:p-6">
+              <h2 className="text-base font-medium">Contact information</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Quick ways to reach the support team
+              </p>
 
-              <CardContent className="space-y-5 bg-white">
+              <div className="mt-5 space-y-5">
                 <div className="flex items-start gap-3">
-                  <MapPin className="mt-1 h-5 w-5 shrink-0 text-[#2ea7f2]" />
-                  <div>
-                    <p className="font-semibold text-slate-900">Address</p>
-                    <p className="text-sm text-slate-600">
+                  <MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">Address</p>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
                       {CONTACT.addressLine1}
-                    </p>
-                    <p className="text-sm text-slate-600">
-                      {CONTACT.addressLine2}
                     </p>
                   </div>
                 </div>
@@ -235,12 +232,10 @@ export default function ContactClient() {
                 <Separator />
 
                 <div className="flex items-start gap-3">
-                  <Clock className="mt-1 h-5 w-5 shrink-0 text-[#2ea7f2]" />
-                  <div>
-                    <p className="font-semibold text-slate-900">
-                      Support Hours
-                    </p>
-                    <p className="text-sm text-slate-600">
+                  <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">Support hours</p>
+                    <p className="mt-0.5 text-sm tabular-nums text-muted-foreground">
                       10:00 AM – 10:00 PM
                     </p>
                   </div>
@@ -248,246 +243,260 @@ export default function ContactClient() {
 
                 <Separator />
 
-                <div className="space-y-3">
-                  <p className="font-semibold text-slate-900">
-                    Quick Actions
-                  </p>
+                <div>
+                  <p className="text-sm font-medium">Quick actions</p>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <Button asChild variant="outline" className="justify-start">
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <Button asChild variant="outline" className="h-10 justify-start gap-2 text-sm font-normal">
                       <a href={`tel:${CONTACT.phoneRaw}`}>
-                        <Phone className="mr-2 h-4 w-4" />
+                        <Phone className="size-4 text-muted-foreground" />
                         Call
                       </a>
                     </Button>
 
-                    <Button asChild variant="outline" className="justify-start">
+                    <Button asChild variant="outline" className="h-10 justify-start gap-2 text-sm font-normal">
                       <a href={`mailto:${CONTACT.email}`}>
-                        <Mail className="mr-2 h-4 w-4" />
+                        <Mail className="size-4 text-muted-foreground" />
                         Email
                       </a>
                     </Button>
 
-                    <Button asChild variant="outline" className="justify-start">
+                    <Button asChild variant="outline" className="h-10 justify-start gap-2 text-sm font-normal">
                       <a
                         href={`https://wa.me/${CONTACT.whatsappRaw}`}
                         target="_blank"
                         rel="noreferrer"
                       >
-                        <MessageCircle className="mr-2 h-4 w-4" />
+                        <MessageCircle className="size-4 text-muted-foreground" />
                         WhatsApp
                       </a>
                     </Button>
                   </div>
 
-                  <div className="space-y-2 rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
-                    <p className="flex items-center gap-2">
-                      <Phone className="h-4 w-4 text-[#2ea7f2]" />
-                      <span>{CONTACT.phoneDisplay}</span>
+                  <div className="mt-3 space-y-2 rounded-md bg-muted p-4 text-sm">
+                    <p className="flex items-center gap-3">
+                      <Phone className="size-4 shrink-0 text-muted-foreground" />
+                      <a
+                        href={`tel:${CONTACT.phoneRaw}`}
+                        className="tabular-nums transition-colors hover:text-primary"
+                      >
+                        {CONTACT.phoneDisplay}
+                      </a>
                     </p>
 
-                    <p className="flex items-center gap-2">
-                      <Mail className="h-4 w-4 text-[#2ea7f2]" />
-                      <span>{CONTACT.email}</span>
+                    <p className="flex items-center gap-3">
+                      <Mail className="size-4 shrink-0 text-muted-foreground" />
+                      <a
+                        href={`mailto:${CONTACT.email}`}
+                        className="transition-colors hover:text-primary"
+                      >
+                        {CONTACT.email}
+                      </a>
                     </p>
                   </div>
                 </div>
 
                 <Separator />
 
-                <div className="space-y-2">
-                  <p className="font-semibold text-slate-900">Social</p>
+                <div>
+                  <p className="text-sm font-medium">Social</p>
 
-                  <Button asChild variant="ghost" className="justify-start px-0">
-                    <a
-                      href={CONTACT.facebookUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center"
-                    >
-                      <Facebook className="mr-2 h-4 w-4 text-blue-600" />
-                      Facebook Page
-                      <ExternalLink className="ml-2 h-4 w-4 text-slate-400" />
-                    </a>
-                  </Button>
+                  <a
+                    href={CONTACT.facebookUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <Facebook className="size-4" />
+                    Facebook page
+                    <ExternalLink className="size-3.5" />
+                  </a>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
 
-            <Card className="overflow-hidden border-0 shadow-sm">
-              <CardHeader className="bg-white">
-                <CardTitle className="text-xl">Find Us</CardTitle>
-                <CardDescription>Location preview on Google Maps.</CardDescription>
-              </CardHeader>
-
-              <CardContent className="p-0">
-                <iframe
-                  title="D Chin Mart Google Map"
-                  src={CONTACT.mapEmbedUrl}
-                  className="h-72 w-full border-0"
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                />
-              </CardContent>
-            </Card>
           </div>
 
+          {/* Message form */}
           <div className="lg:col-span-3">
-            <Card className="border-0 shadow-sm">
-              <CardHeader>
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2ea7f2]/10 text-[#2ea7f2]">
-                    <Send className="h-5 w-5" />
-                  </div>
+            <div className="rounded-xl border border-border p-5 sm:p-6">
+              <h2 className="text-base font-medium">Send a message</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                We usually reply within 24 hours
+              </p>
 
-                  <div>
-                    <CardTitle className="text-xl">Send a Message</CardTitle>
-                    <CardDescription>
-                      We usually respond within 24 hours.
-                    </CardDescription>
-                  </div>
+              <form onSubmit={onSubmit} className="mt-6 space-y-5">
+                <div aria-hidden="true" className="absolute -left-[9999px] h-0 w-0 overflow-hidden">
+                  <label>
+                    Website
+                    <input
+                      type="text"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                    />
+                  </label>
                 </div>
-              </CardHeader>
 
-              <CardContent>
-                <form onSubmit={onSubmit} className="space-y-5">
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
-                      <Label htmlFor="name">Full Name *</Label>
-                      <Input
-                        id="name"
-                        name="name"
-                        placeholder="Your full name"
-                        value={form.name}
-                        onChange={onChange}
-                        autoComplete="name"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="email">Email *</Label>
-                      <Input
-                        id="email"
-                        name="email"
-                        type="email"
-                        placeholder="your@email.com"
-                        value={form.email}
-                        onChange={onChange}
-                        autoComplete="email"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
-                      <Label htmlFor="phone">Phone</Label>
-                      <Input
-                        id="phone"
-                        name="phone"
-                        placeholder="+8801XXXXXXXXX"
-                        value={form.phone}
-                        onChange={onChange}
-                        autoComplete="tel"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="subject">Subject *</Label>
-                      <Input
-                        id="subject"
-                        name="subject"
-                        placeholder="Order, product, delivery, EMI..."
-                        value={form.subject}
-                        onChange={onChange}
-                      />
-                    </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="name">Full name {required}</Label>
+                    <Input
+                      id="name"
+                      name="name"
+                      placeholder="Your full name"
+                      value={form.name}
+                      onChange={onChange}
+                      autoComplete="name"
+                      className="h-10 rounded-md"
+                    />
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="message">Message *</Label>
-                    <Textarea
-                      id="message"
-                      name="message"
-                      rows={7}
-                      placeholder="Write your message in detail..."
-                      value={form.message}
+                    <Label htmlFor="email">Email {required}</Label>
+                    <Input
+                      id="email"
+                      name="email"
+                      type="email"
+                      placeholder="your@email.com"
+                      value={form.email}
                       onChange={onChange}
+                      autoComplete="email"
+                      className="h-10 rounded-md"
                     />
+                  </div>
+                </div>
 
-                    <p className="text-xs text-slate-500">
-                      Tip: Include your order ID or phone number for faster
-                      support.
-                    </p>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="phone">Phone</Label>
+                    <Input
+                      id="phone"
+                      name="phone"
+                      placeholder="+8801XXXXXXXXX"
+                      value={form.phone}
+                      onChange={onChange}
+                      autoComplete="tel"
+                      className="h-10 rounded-md tabular-nums"
+                    />
                   </div>
 
-                  <Button
-                    type="submit"
-                    className="h-12 w-full bg-[#2ea7f2] font-bold hover:bg-[#1b92dc]"
-                    disabled={loading}
-                  >
-                    {loading ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Sending...
-                      </>
-                    ) : (
-                      <>
-                        <Send className="mr-2 h-4 w-4" />
-                        Send Message
-                      </>
-                    )}
-                  </Button>
-
-                  <div className="flex items-start gap-2 rounded-2xl bg-slate-50 p-4 text-xs leading-5 text-slate-600">
-                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#2ea7f2]" />
-                    <p>
-                      Your information is used only to respond to your message
-                      and provide customer support.
-                    </p>
+                  <div className="space-y-2">
+                    <Label htmlFor="subject">Subject {required}</Label>
+                    <Input
+                      id="subject"
+                      name="subject"
+                      placeholder="Order, delivery, EMI"
+                      value={form.subject}
+                      onChange={onChange}
+                      className="h-10 rounded-md"
+                    />
                   </div>
-                </form>
-              </CardContent>
-            </Card>
+                </div>
 
-            <div className="mt-6 rounded-3xl border bg-white p-6 shadow-sm">
-              <h2 className="text-xl font-bold text-slate-900">
-                Contact D Chin Mart Bangladesh
-              </h2>
+                <div className="space-y-2">
+                  <Label htmlFor="message">Message {required}</Label>
+                  <Textarea
+                    id="message"
+                    name="message"
+                    rows={7}
+                    placeholder="What can we help with"
+                    value={form.message}
+                    onChange={onChange}
+                    className="rounded-md"
+                  />
 
-              <p className="mt-3 text-sm leading-7 text-slate-600">
-                D Chin Mart customer support helps shoppers with product
-                questions, order tracking, delivery updates, return requests,
-                payment support and EMI-related inquiries. Contact us before
-                placing an order if you need product information or installment
-                guidance.
-              </p>
+                  <p className="text-[13px] text-muted-foreground">
+                    Including your order ID or phone number gets a faster reply
+                  </p>
+                </div>
 
-              <div className="mt-5 flex flex-wrap gap-3">
-                <Link
-                  href="/allproducts"
-                  className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-200"
+                <Button
+                  type="submit"
+                  className="h-11 w-full gap-2 text-sm font-medium"
+                  disabled={loading}
                 >
-                  Browse Products
-                </Link>
+                  {loading ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      Sending
+                    </>
+                  ) : (
+                    <>
+                      <Send className="size-4" />
+                      Send message
+                    </>
+                  )}
+                </Button>
 
-                <Link
-                  href="/faq"
-                  className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-200"
-                >
-                  Read FAQ
-                </Link>
-
-                <Link
-                  href="/loans/apply"
-                  className="rounded-xl bg-[#2ea7f2] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#1b92dc]"
-                >
-                  Apply for EMI
-                </Link>
-              </div>
+                <p className="border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
+                  Your information is used only to respond to your message and
+                  provide customer support.
+                </p>
+              </form>
             </div>
           </div>
         </div>
+
+        {/* The map is the richest true thing on this page: a real shop in
+            Dinajpur. Full width, so neither column is left with a gap. */}
+        <div
+          id="find-us"
+          className="mt-6 scroll-mt-28 overflow-hidden rounded-xl border border-border"
+        >
+          <div className="p-5 sm:p-6">
+            <h2 className="text-base font-medium">Find us</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {CONTACT.addressLine1}
+              {" · "}
+              <a
+                href={CONTACT.mapLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline underline-offset-2 transition-colors hover:text-primary"
+              >
+                Open in Google Maps
+              </a>
+            </p>
+          </div>
+
+          <iframe
+            title="D Chin Mart on Google Maps"
+            src={CONTACT.mapEmbedUrl}
+            className="h-80 w-full border-0 border-t border-border"
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+          />
+        </div>
+
+        <div className="mt-6 rounded-xl border border-border p-5 sm:p-6">
+          <h2 className="text-base font-medium">
+            Contact {CONTACT.brand} Bangladesh
+          </h2>
+
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+            D Chin Mart customer support helps shoppers with product questions,
+            order tracking, delivery updates, return requests, payment support
+            and EMI-related inquiries. Contact us before placing an order if you
+            need product information or instalment guidance.
+          </p>
+
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button asChild variant="outline" className="h-10 text-sm font-medium">
+              <Link href="/allproducts">Browse products</Link>
+            </Button>
+
+            <Button asChild variant="outline" className="h-10 text-sm font-medium">
+              <Link href="/faq">Read the FAQ</Link>
+            </Button>
+
+            <Button asChild variant="outline" className="h-10 text-sm font-medium">
+              <Link href="/emi-policy">How EMI works</Link>
+            </Button>
+          </div>
+        </div>
       </div>
-    </section>
+    </div>
   );
 }

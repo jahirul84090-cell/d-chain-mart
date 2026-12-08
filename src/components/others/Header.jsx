@@ -1,20 +1,21 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Search,
   Menu,
-  ChevronDown,
   MapPin,
+  PackageSearch,
+  HelpCircle,
   Tag,
   Home,
+  ShoppingBag,
+  Phone,
   X,
   Loader2,
   Truck,
 } from "lucide-react";
-import { toast } from "react-toastify";
 import Image from "next/image";
 
 import {
@@ -30,18 +31,10 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 import { Button } from "@/components/ui/button";
 
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-
 import { Separator } from "@/components/ui/separator";
 
 import { useSession } from "next-auth/react";
 
-import useWishlistStore from "@/lib/wishlistStore";
 
 import HeaderSearchComponent from "@/components/others/AutoCompleteSearch";
 
@@ -60,68 +53,57 @@ const MOBILE_LOGO = {
   height: 60,
 };
 
-const SCROLL_LOGO = {
-  width: 55,
-  height: 55,
-};
-
 const formatSlug = (name) => name.toLowerCase().replace(/\s/g, "-");
 
-export function useWishlistWithSession() {
-  const { status } = useSession();
-  const store = useWishlistStore();
-
-  const [initialized, setInitialized] = useState(false);
-
-  useEffect(() => {
-    if (status === "authenticated" && !initialized) {
-      store.fetchWishlist();
-      setInitialized(true);
-    }
-
-    if (status === "unauthenticated" && initialized) {
-      setInitialized(false);
-    }
-  }, [status, initialized, store]);
-
-  return store;
-}
+// Kept for existing imports; the logic lives in the wishlist store.
+export { useWishlistWithSession } from "@/lib/wishlistStore";
 
 const coreMenuLinks = [
-  { name: "Home", href: "/" },
-  { name: "Shop", href: "/allproducts" },
-  { name: "Contact", href: "/contact" },
+  { name: "Home", icon: Home, href: "/" },
+  { name: "Shop", icon: ShoppingBag, href: "/allproducts" },
+  { name: "Contact", icon: Phone, href: "/contact" },
 ];
 
 const extendedLinks = [
-  { name: "OFFERS", icon: Tag, href: "/offers" },
-  { name: "OUR LOCATION", icon: MapPin, href: "/location" },
-  { name: "VISIT OUR SHOWROOM", icon: MapPin, href: "/showroom" },
+  { name: "Best deals", icon: Tag, href: "/allproducts?sort=deals" },
+  { name: "Track my order", icon: PackageSearch, href: "/track-order" },
+  { name: "Visit our store", icon: MapPin, href: "/contact#find-us" },
+  { name: "Help & FAQ", icon: HelpCircle, href: "/faq" },
 ];
 
-export default function EcommerceHeader() {
+const toMenuCategories = (items = []) =>
+  items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    slug: item.slug || formatSlug(item.name),
+  }));
+
+export default function EcommerceHeader({ initialCategories }) {
   const [activeTab, setActiveTab] = useState("menu");
 
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
-  const [scrolled, setScrolled] = useState(false);
+  // Categories are normally rendered on the server and passed in, so the
+  // menu is ready immediately without an extra request.
+  const hasInitial = Array.isArray(initialCategories);
 
-  const [categories, setCategories] = useState([]);
+  const [categories, setCategories] = useState(() =>
+    hasInitial ? toMenuCategories(initialCategories) : []
+  );
 
-  const [loadingCategories, setLoadingCategories] = useState(true);
+  const [loadingCategories, setLoadingCategories] = useState(!hasInitial);
 
   const [categoryError, setCategoryError] = useState(null);
 
   const searchInputRef = useRef(null);
 
-  const router = useRouter();
 
   useEffect(() => {
+    if (hasInitial) return;
+
     async function fetchCategories() {
       try {
-        const response = await fetch("/api/admin/categories", {
-          cache: "no-store",
-        });
+        const response = await fetch("/api/admin/categories");
 
         if (!response.ok) {
           throw new Error(`Failed to fetch categories: ${response.statusText}`);
@@ -129,54 +111,18 @@ export default function EcommerceHeader() {
 
         const { categories: data } = await response.json();
 
-        setCategories(
-          data.map((item) => ({
-            id: item.id,
-            name: item.name,
-            slug: item.slug || formatSlug(item.name),
-          })),
-        );
+        setCategories(toMenuCategories(data));
 
         setCategoryError(null);
       } catch (error) {
         setCategoryError("Failed to load categories.");
-        toast.error("Failed to load product categories.");
       } finally {
         setLoadingCategories(false);
       }
     }
 
     fetchCategories();
-  }, []);
-
-  useEffect(() => {
-    const COLLAPSE_AT = 96;
-    const EXPAND_AT = 10;
-
-    let lastY = window.scrollY;
-
-    const handleScroll = () => {
-      const y = window.scrollY;
-
-      const goingDown = y > lastY;
-
-      lastY = y;
-
-      if (goingDown && y > COLLAPSE_AT) {
-        setScrolled(true);
-      } else if (!goingDown && y < EXPAND_AT) {
-        setScrolled(false);
-      }
-    };
-
-    setScrolled(window.scrollY > COLLAPSE_AT);
-
-    window.addEventListener("scroll", handleScroll, {
-      passive: true,
-    });
-
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
+  }, [hasInitial]);
 
   useEffect(() => {
     if (mobileSearchOpen && searchInputRef.current) {
@@ -188,216 +134,123 @@ export default function EcommerceHeader() {
     }
   }, [mobileSearchOpen]);
 
-  const handleNavigation = (href) => router.push(href);
 
   const closeMobileSearch = () => setMobileSearchOpen(false);
 
+  // Desktop category bar: every category inline (not tucked behind a
+  // dropdown) since the list is short enough to fit on one line.
   const categoryContent = loadingCategories ? (
-    <div className="flex justify-center items-center py-6 gap-2 text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin" />
-
-      <span className="text-sm">Loading…</span>
-    </div>
+    <span className="flex items-center gap-2 text-sm text-white/70">
+      <Loader2 className="size-3.5 animate-spin" />
+      Loading
+    </span>
   ) : categoryError ? (
-    <div className="text-center text-destructive py-4 text-sm px-3">
-      {categoryError}
-    </div>
+    <span className="text-sm text-white/70">{categoryError}</span>
   ) : categories.length === 0 ? (
-    <div className="text-center text-muted-foreground py-4 text-sm">
-      No categories available.
-    </div>
+    <span className="text-sm text-white/70">No categories yet</span>
   ) : (
     categories.map((cat) => (
-      <DropdownMenuItem
+      <Link
         key={cat.slug}
-        className="text-sm uppercase tracking-wide font-medium hover:bg-primary/10 hover:text-primary cursor-pointer px-4 py-2.5 rounded-md transition-colors"
-        onClick={() => handleNavigation(`/category/${cat.slug}`)}
+        href={`/category/${cat.slug}`}
+        className="whitespace-nowrap text-sm font-normal uppercase text-white transition-colors hover:text-white/70"
       >
         {cat.name}
-      </DropdownMenuItem>
+      </Link>
     ))
   );
 
   const mobileCategoryButtons = categories.map((cat) => (
     <SheetClose asChild key={cat.slug}>
       <Button
+        asChild
         variant="outline"
-        className="justify-start truncate uppercase text-xs font-semibold tracking-wide hover:border-primary hover:text-primary hover:bg-primary/5 transition-colors"
-        onClick={() => handleNavigation(`/allproducts?categoryId=${cat.id}`)}
+        className="h-10 justify-start gap-2.5 truncate rounded-md text-sm font-normal"
       >
-        {cat.name}
+        <Link href={`/category/${cat.slug}`}>
+          <span className="relative block size-6 shrink-0 overflow-hidden rounded-full border border-border bg-muted">
+            <Image
+              src={cat.imageUrl || "/placeholder.png"}
+              alt=""
+              fill
+              sizes="24px"
+              className="object-cover"
+            />
+          </span>
+          {cat.name}
+        </Link>
       </Button>
     </SheetClose>
   ));
 
   return (
     <>
-      {/* DESKTOP HEADER */}
-      <header className="hidden md:block w-full sticky top-0 z-[100]">
-        {/* TOP BAR */}
-        <div
-          className={`
-            w-full bg-primary text-secondary
-            transition-all duration-300 ease-in-out origin-top
-            ${
-              scrolled
-                ? "max-h-0 opacity-0 overflow-hidden py-0"
-                : "max-h-[120px] opacity-100 overflow-visible py-4"
-            }
-          `}
-          style={{
-            boxShadow: scrolled
-              ? "none"
-              : "inset 0 -1px 0 hsl(var(--primary-foreground)/0.1)",
-          }}
-        >
-          <div className="flex items-center justify-between px-6 lg:px-10 max-w-7xl mx-auto">
-            {/* LOGO */}
+      {/* DESKTOP HEADER — two rows: a light main bar (logo/search/icons)
+          and a near-black bar carrying categories plus the core links. */}
+      <header className="sticky top-0 z-[100] hidden w-full md:block">
+        {/* Kept blue, unlike the reference's light bar: your logo is a white
+            asset made for a dark background, so this row stays the one place
+            that still carries your brand color. */}
+        <div className="bg-primary">
+          <div className="mx-auto flex h-[100px] max-w-7xl items-center gap-6 px-4 sm:px-6 lg:px-8">
             <Link
               href="/"
-              className="shrink-0 hover:opacity-85 transition-opacity"
+              className="shrink-0 transition-opacity hover:opacity-85"
+              aria-label={`${LOGO.alt} home`}
             >
               <Image
                 src={LOGO.src}
                 alt={LOGO.alt}
                 width={LOGO.width}
                 height={LOGO.height}
-                className="object-contain"
+                className="h-14 w-auto object-contain"
                 priority
               />
             </Link>
 
-            {/* SEARCH */}
-            <div className="flex-1 max-w-xl mx-8">
-              <HeaderSearchComponent
-                placeholder="Search thousands of products…"
-                className="w-full"
-              />
+            {/* No max-width cap: logo and icons are both shrink-0, so the
+                search bar simply fills whatever space is left between them —
+                matching the reference header, which caps nothing here either. */}
+            <div className="flex-1">
+              <HeaderSearchComponent placeholder="Search for products" className="w-full" />
             </div>
 
-            {/* ACTIONS */}
-            <div className="flex items-center gap-3 lg:gap-4 shrink-0">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               <DesktopActions />
             </div>
           </div>
         </div>
 
-        {/* BOTTOM NAVBAR */}
-        <div
-          className={`
-            w-full bg-primary
-            
-            transition-all duration-300
-            ${
-              scrolled
-                ? "shadow-[0_4px_24px_-4px_hsl(var(--primary)/0.5),0_2px_8px_-2px_hsl(var(--primary)/0.35)]"
-                : "shadow-[0_2px_12px_-2px_hsl(var(--primary)/0.3)]"
-            }
-          `}
-        >
-          <div className="flex items-center justify-between max-w-7xl mx-auto px-6 h-12">
-            {/* LEFT */}
-            <div className="flex items-center gap-0">
-              {/* SCROLL LOGO */}
+        {/* Category bar: a dark navy tint of the brand blue rather than
+            neutral black, so this bar reads as part of the same identity as
+            the bar above it instead of a color borrowed from another site. */}
+        <div className="bg-[#0f2438]">
+          <div className="no-scrollbar mx-auto flex h-[50px] max-w-7xl items-center gap-[30px] overflow-x-auto px-4 sm:px-6 lg:px-8">
+            {categoryContent}
+
+            <span className="h-4 w-px shrink-0 bg-white/20" aria-hidden="true" />
+
+            {coreMenuLinks.map((link) => (
               <Link
-                href="/"
-                className={`
-                  transition-all duration-300 ease-in-out overflow-hidden
-                  hover:opacity-85
-                  ${
-                    scrolled
-                      ? "max-w-[60px] opacity-100 mr-3"
-                      : "max-w-0 opacity-0 mr-0"
-                  }
-                `}
+                key={link.name}
+                href={link.href}
+                className="whitespace-nowrap text-sm font-normal uppercase text-white transition-colors hover:text-white/70"
               >
-                <Image
-                  src={LOGO.src}
-                  alt={LOGO.alt}
-                  width={SCROLL_LOGO.width}
-                  height={SCROLL_LOGO.height}
-                  className="object-contain min-w-[42px]"
-                  priority
-                />
+                {link.name}
               </Link>
+            ))}
 
-              {/* CATEGORY DROPDOWN */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    className="
-                      bg-primary-foreground text-primary text-sm font-bold
-                      px-5 rounded-none h-12 shadow-none border-0
-                      hover:bg-primary-foreground/90
-                      transition-colors duration-150
-                      disabled:opacity-60
-                    "
-                    disabled={loadingCategories}
-                  >
-                    {loadingCategories ? (
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    ) : (
-                      <Menu className="h-4 w-4 mr-2" />
-                    )}
-                    All Categories
-                    {!loadingCategories && (
-                      <ChevronDown className="h-4 w-4 ml-2 transition-transform duration-200 group-data-[state=open]:rotate-180" />
-                    )}
-                  </Button>
-                </DropdownMenuTrigger>
-
-                <DropdownMenuContent
-                  className="w-56 mt-0 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.15),0_2px_8px_-2px_rgba(0,0,0,0.08)] border border-border bg-card rounded-xl p-1.5"
-                  align="start"
-                  sideOffset={0}
-                >
-                  {categoryContent}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-
-            {/* CENTER NAV */}
-            <nav>
-              <ul className="flex gap-8 lg:gap-12 text-sm font-semibold text-primary-foreground">
-                {coreMenuLinks.map((link) => (
-                  <li key={link.name}>
-                    <Link
-                      href={link.href}
-                      className="relative py-4 inline-block hover:text-primary-foreground/75 transition-colors duration-150 group"
-                    >
-                      {link.name}
-
-                      <span className="absolute bottom-0 left-0 w-0 h-[2px] bg-primary-foreground/70 transition-all duration-200 group-hover:w-full rounded-full" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-
-            {/* SHIPPING */}
-            <div className="hidden lg:flex items-center gap-1.5 bg-primary-foreground/10 border border-primary-foreground/20 rounded-full px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm">
-              <Truck className="h-3.5 w-3.5 shrink-0" />
-              Free Shipping Over 1Ok
+            <div className="ml-auto hidden shrink-0 items-center gap-2 text-sm text-white/60 lg:flex">
+              <Truck className="size-4 shrink-0" aria-hidden="true" />
+              Cash on delivery nationwide
             </div>
           </div>
         </div>
       </header>
 
       {/* MOBILE HEADER */}
-      <header
-        className={`
-          md:hidden w-full bg-primary sticky top-0 z-50
-          transition-all duration-300
-          ${
-            scrolled
-              ? "shadow-[0_4px_24px_-4px_hsl(var(--primary)/0.55),0_2px_8px_-2px_hsl(var(--primary)/0.4)]"
-              : "shadow-[0_2px_12px_-2px_hsl(var(--primary)/0.35)]"
-          }
-        `}
-      >
-        <div className="absolute inset-x-0 top-0 h-px bg-primary-foreground/15 pointer-events-none" />
-
-        <div className="flex items-center justify-between px-4 py-3 max-w-7xl mx-auto">
+      <header className="sticky top-0 z-50 w-full bg-primary md:hidden">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
           {/* LEFT */}
           <div className="flex items-center gap-2">
             <Sheet>
@@ -405,20 +258,20 @@ export default function EcommerceHeader() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="text-primary-foreground hover:bg-primary-foreground/15 rounded-xl h-9 w-9 transition-colors"
+                  className="size-9 rounded-md text-primary-foreground transition-colors hover:bg-primary-foreground/15"
                   aria-label="Open navigation menu"
                 >
-                  <Menu className="h-5 w-5" />
+                  <Menu className="size-5" />
                 </Button>
               </SheetTrigger>
 
               <SheetContent
                 side="left"
-                className="w-full max-w-sm p-0 bg-background shadow-2xl"
+                className="w-full max-w-sm bg-background p-0"
               >
-                <SheetHeader className="px-5 py-4 bg-primary">
-                  <SheetTitle className="text-xl font-extrabold text-primary-foreground tracking-tight drop-shadow-sm">
-                    D CHIN MART
+                <SheetHeader className="border-b border-border px-5 py-4">
+                  <SheetTitle className="text-base font-medium text-foreground">
+                    D Chin Mart
                   </SheetTitle>
                 </SheetHeader>
 
@@ -427,79 +280,77 @@ export default function EcommerceHeader() {
                   onValueChange={setActiveTab}
                   className="w-full"
                 >
-                  <TabsList className="grid grid-cols-2 h-11 w-full rounded-none border-b border-border bg-muted/40 p-0">
+                  <TabsList className="grid h-11 w-full grid-cols-2 rounded-none border-b border-border bg-transparent p-0">
                     <TabsTrigger
                       value="menu"
-                      className="rounded-none h-full font-semibold text-sm"
+                      className="h-full rounded-none text-sm font-medium"
                     >
                       Menu
                     </TabsTrigger>
 
                     <TabsTrigger
                       value="categories"
-                      className="rounded-none h-full font-semibold text-sm"
+                      className="h-full rounded-none text-sm font-medium"
                     >
                       Categories
                     </TabsTrigger>
                   </TabsList>
 
-                  <TabsContent value="menu" className="mt-0 px-4 py-2">
-                    <ul className="space-y-0.5 py-2">
+                  <TabsContent value="menu" className="mt-0 px-3 py-2">
+                    <ul className="space-y-1 py-1">
                       {coreMenuLinks.map((link) => (
-                        <SheetClose asChild key={link.name}>
-                          <li
-                            className="flex items-center gap-3 text-base font-semibold text-foreground hover:bg-primary/8 hover:text-primary px-3 py-3 rounded-xl transition-colors cursor-pointer group"
-                            onClick={() => handleNavigation(link.href)}
-                          >
-                            <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center group-hover:bg-primary/10 transition-colors">
-                              <Home className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
-                            </div>
-
-                            {link.name}
-                          </li>
-                        </SheetClose>
+                        <li key={link.name}>
+                          <SheetClose asChild>
+                            <Link
+                              href={link.href}
+                              className="flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                            >
+                              <link.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                              {link.name}
+                            </Link>
+                          </SheetClose>
+                        </li>
                       ))}
                     </ul>
 
-                    <Separator className="my-3" />
+                    <Separator className="my-2" />
 
-                    <ul className="space-y-0.5">
+                    <ul className="space-y-1">
                       {extendedLinks.map((link) => (
-                        <SheetClose asChild key={link.name}>
-                          <li
-                            className="flex items-center gap-3 text-sm font-medium text-foreground hover:bg-primary/8 hover:text-primary px-3 py-2.5 rounded-xl transition-colors cursor-pointer group"
-                            onClick={() => handleNavigation(link.href)}
-                          >
-                            <div className="w-7 h-7 rounded-lg bg-muted flex items-center justify-center group-hover:bg-primary/10 transition-colors">
-                              <link.icon className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
-                            </div>
-
-                            {link.name}
-                          </li>
-                        </SheetClose>
+                        <li key={link.name}>
+                          <SheetClose asChild>
+                            <Link
+                              href={link.href}
+                              className="flex h-10 items-center gap-3 rounded-md px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                            >
+                              <link.icon className="size-4 shrink-0" aria-hidden="true" />
+                              {link.name}
+                            </Link>
+                          </SheetClose>
+                        </li>
                       ))}
                     </ul>
 
-                    <Separator className="my-3" />
+                    <Separator className="my-2" />
 
-                    <div className="flex items-center gap-2.5 px-3 py-3 text-xs text-primary font-semibold bg-primary/8 border border-primary/20 rounded-xl">
-                      <Truck className="h-4 w-4 shrink-0" />
-                      Free Shipping on orders over $50
+                    <div className="flex items-center gap-3 px-3 py-3 text-xs text-muted-foreground">
+                      <Truck className="size-4 shrink-0" aria-hidden="true" />
+                      Cash on delivery across Bangladesh
                     </div>
                   </TabsContent>
 
-                  <TabsContent value="categories" className="mt-0 px-4 py-3">
+                  <TabsContent value="categories" className="mt-0 px-3 py-3">
                     {loadingCategories ? (
-                      <div className="flex justify-center items-center py-10 gap-2">
-                        <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                      <div className="flex items-center justify-center gap-2 py-10">
+                        <Loader2 className="size-4 animate-spin text-muted-foreground" />
 
-                        <span className="text-sm text-muted-foreground font-medium">
-                          Loading…
+                        <span className="text-sm text-muted-foreground">
+                          Loading
                         </span>
                       </div>
                     ) : categoryError ? (
-                      <div className="text-center text-destructive py-8 text-sm font-medium">
-                        Failed to load categories.
+                      <div className="py-8 text-center text-sm text-destructive">
+                        Could not load categories
                       </div>
                     ) : (
                       <div className="grid grid-cols-2 gap-2">
@@ -514,14 +365,15 @@ export default function EcommerceHeader() {
             {/* MOBILE LOGO */}
             <Link
               href="/"
-              className="shrink-0 hover:opacity-85 transition-opacity"
+              className="shrink-0 transition-opacity hover:opacity-85"
+              aria-label={`${LOGO.alt} home`}
             >
               <Image
                 src={LOGO.src}
                 alt={LOGO.alt}
                 width={MOBILE_LOGO.width}
                 height={MOBILE_LOGO.height}
-                className="object-contain"
+                className="h-8 w-auto object-contain"
                 priority
               />
             </Link>
@@ -531,11 +383,11 @@ export default function EcommerceHeader() {
           <Button
             variant="ghost"
             size="icon"
-            className="text-primary-foreground hover:bg-primary-foreground/15 rounded-xl h-9 w-9 transition-colors"
+            className="size-9 rounded-md text-primary-foreground transition-colors hover:bg-primary-foreground/15"
             onClick={() => setMobileSearchOpen(true)}
             aria-label="Open search"
           >
-            <Search className="h-5 w-5" />
+            <Search className="size-5" />
           </Button>
         </div>
       </header>
@@ -560,7 +412,6 @@ export default function EcommerceHeader() {
         className={`
           fixed top-0 left-0 right-0 z-[150] md:hidden
           bg-primary
-          shadow-[0_8px_32px_-4px_hsl(var(--primary)/0.5),0_2px_12px_-2px_hsl(var(--primary)/0.4)]
           transition-transform duration-300 ease-out
           ${mobileSearchOpen ? "translate-y-0" : "-translate-y-full"}
         `}
@@ -568,12 +419,10 @@ export default function EcommerceHeader() {
         aria-modal="true"
         aria-label="Search"
       >
-        <div className="absolute inset-x-0 top-0 h-px bg-primary-foreground/15 pointer-events-none" />
-
-        <div className="flex items-center gap-2 px-4 py-3 max-w-4xl mx-auto">
+        <div className="mx-auto flex h-14 max-w-4xl items-center gap-2 px-4">
           <div className="flex-1" ref={searchInputRef}>
             <HeaderSearchComponent
-              placeholder="Search thousands of products…"
+              placeholder="Search"
               className="w-full"
               isMobile={true}
               onClose={closeMobileSearch}
@@ -583,11 +432,11 @@ export default function EcommerceHeader() {
           <Button
             variant="ghost"
             size="icon"
-            className="text-primary-foreground hover:bg-primary-foreground/15 rounded-xl h-9 w-9 shrink-0 transition-colors"
+            className="size-9 shrink-0 rounded-md text-primary-foreground transition-colors hover:bg-primary-foreground/15"
             onClick={closeMobileSearch}
             aria-label="Close search"
           >
-            <X className="h-5 w-5" />
+            <X className="size-5" />
           </Button>
         </div>
       </div>

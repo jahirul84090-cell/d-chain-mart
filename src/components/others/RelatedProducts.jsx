@@ -5,16 +5,24 @@ import React, { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import ShowNewArrivals from "../HomePage/NewArrivals/ShowNewArrivals";
 
-export default function RelatedProducts({ productId }) {
-  const [relatedProducts, setRelatedProducts] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+/**
+ * Related products. The product page passes `initialProducts` rendered on
+ * the server, so the links are in the HTML search engines see; without them
+ * the list is fetched in the browser.
+ */
+export default function RelatedProducts({ productId, initialProducts }) {
+  const hasInitial = Array.isArray(initialProducts);
+  const [relatedProducts, setRelatedProducts] = useState(initialProducts || []);
+  const [isLoading, setIsLoading] = useState(!hasInitial);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    if (hasInitial || !productId) return;
+
     const fetchRelated = async () => {
       try {
         const res = await fetch(
-          `/api/admin/product/related?id=${productId}&limit=8`
+          `/api/admin/product/related?id=${encodeURIComponent(productId)}&limit=8`
         );
         if (!res.ok) throw new Error("Failed to load related products");
         const data = await res.json();
@@ -26,32 +34,30 @@ export default function RelatedProducts({ productId }) {
       }
     };
 
-    if (productId) fetchRelated();
-  }, [productId]);
+    fetchRelated();
+  }, [productId, hasInitial]);
 
   if (isLoading) {
     return (
-      <div className="flex justify-center py-12">
-        <Loader2 className="w-6 h-6 animate-spin text-primary font-bold text-2xl" />
+      <div className="flex justify-center py-12" role="status">
+        <Loader2 className="w-6 h-6 animate-spin text-primary" aria-hidden="true" />
+        <span className="sr-only">Loading related products…</span>
       </div>
     );
   }
 
-  if (error) {
-    return <div className="text-center text-sm text-red-500 py-6">{error}</div>;
-  }
-
-  if (!relatedProducts.length) {
-    return (
-      <div className="text-center text-gray-500 text-sm py-6">
-        No related products found.
-      </div>
-    );
-  }
+  // Related products are optional: hide the section rather than show an error.
+  if (error || !relatedProducts.length) return null;
 
   return (
-    <section className="w-full py-8">
-      <ShowNewArrivals products={relatedProducts} isHeading={false} />
+    <section className="w-full" aria-label="You may also like">
+      <ShowNewArrivals
+        products={relatedProducts}
+        isHeading={true}
+        title="You may also like"
+        subtitle={null}
+        href={null}
+      />
     </section>
   );
 }

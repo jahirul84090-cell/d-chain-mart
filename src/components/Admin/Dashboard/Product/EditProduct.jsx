@@ -1,16 +1,18 @@
-// components/admin/products/EditProduct.js
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import Image from "next/image";
 import { useRouter, useParams } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form";
 import {
   Select,
   SelectContent,
@@ -18,25 +20,55 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ImagePlus, Loader2, X } from "lucide-react";
+import { toast } from "react-toastify";
+
 import dynamic from "next/dynamic";
 import "react-quill-new/dist/quill.snow.css";
-import { toast } from "react-toastify";
-import { Loader2, ArrowLeft, Trash2, ImagePlus } from "lucide-react";
-
-import { Skeleton } from "@/components/ui/skeleton";
 import ImageViewer from "../Media/ImageViewer";
+import { slugify, slugError } from "@/lib/slug";
+import ProductExtraFields from "./ProductExtraFields";
+import AdminPageHeader from "@/components/Admin/Dashboard/AdminPageHeader";
 
-// Dynamically import ReactQuill to prevent SSR issues
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
+
+/* ── One part of the form ────────────────────────────────────── */
+function Section({ title, hint, children }) {
+  return (
+    <section className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900">
+      <div className="border-b border-gray-100 dark:border-gray-800 px-5 py-4">
+        <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">{title}</h2>
+        {hint && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{hint}</p>}
+      </div>
+      <div className="space-y-4 p-5">{children}</div>
+    </section>
+  );
+}
+
+// Only a few fields are genuinely optional, so those are the ones marked.
+function Optional() {
+  return <span className="ml-2 text-xs font-normal text-gray-500 dark:text-gray-400">optional</span>;
+}
 
 export default function EditProduct() {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // react-hook-form reports the form as edited before anything is typed,
+  // because the rich-text editor writes an empty paragraph when it mounts.
+  // A real input event cannot happen without the user, so that is the signal.
+  const [edited, setEdited] = useState(false);
   const [mainImageViewerOpen, setMainImageViewerOpen] = useState(false);
   const [imagesViewerOpen, setImagesViewerOpen] = useState(false);
   const router = useRouter();
   const { id } = useParams();
+  // An existing product already has a link customers may have shared, so
+  // unlike Add product the link is never rewritten from the name on its own.
+  const slugEdited = useRef(true);
 
   const form = useForm({
     defaultValues: {
@@ -54,27 +86,36 @@ export default function EditProduct() {
       isPopular: false,
       isNewArrival: false,
       isSlider: false,
-      isActive: true, // New Field
+      isActive: true,
       categoryId: "",
       mainImage: "",
       images: [],
+      buyingPrice: "",
+      brand: "",
+      sku: "",
+      gtin: "",
+      metaTitle: "",
+      metaDescription: "",
     },
   });
 
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    trigger,
-    formState: { errors },
-  } = form;
+  const { setValue } = form;
+
+  const quillModules = {
+    toolbar: [
+      [{ header: [1, 2, false] }],
+      ["bold", "italic", "underline"],
+      [{ list: "ordered" }, { list: "bullet" }],
+      ["link"],
+      ["clean"],
+    ],
+  };
 
   useEffect(() => {
     async function fetchData() {
       if (!id) {
-        toast.error("Product ID is missing.");
-        router.push("/admin/products");
+        toast.error("That product link is missing an id");
+        router.push("/dashboard/product/manage");
         return;
       }
 
@@ -84,101 +125,83 @@ export default function EditProduct() {
           fetch("/api/admin/categories"),
         ]);
 
-        if (!productRes.ok) {
-          throw new Error("Failed to fetch product");
-        }
-        if (!categoriesRes.ok) {
-          throw new Error("Failed to fetch categories");
-        }
+        if (!productRes.ok) throw new Error("Could not load that product");
+        if (!categoriesRes.ok) throw new Error("Could not load the categories");
 
         const { product } = await productRes.json();
         const { categories } = await categoriesRes.json();
 
         if (!product) {
-          toast.error("Product not found");
-          router.push("/admin/products");
+          toast.error("That product no longer exists");
+          router.push("/dashboard/product/manage");
           return;
         }
 
-        // Set form values
-        setValue("name", product.name);
-        setValue("slug", product.slug);
-        setValue("description", product.description || "");
-        setValue("shortdescription", product.shortdescription || "");
-        setValue("price", product.price?.toString() || "");
-        setValue("oldPrice", product.oldPrice?.toString() || "");
-        setValue("discount", product.discount || 0);
-        setValue("stockAmount", product.stockAmount?.toString() || "");
-        setValue("availableSizes", product.availableSizes);
-        setValue("availableColors", product.availableColors);
-        setValue("isFeatured", product.isFeatured);
-        setValue("isPopular", product.isPopular);
-        setValue("isNewArrival", product.isNewArrival);
-        setValue("isSlider", product.isSlider);
-        setValue("isActive", product.isActive); // Set new field
-        setValue("categoryId", product.categoryId);
-        setValue("mainImage", product.mainImage);
-        setValue(
-          "images",
-          product.images.map((img) => img.url)
-        );
+        form.reset({
+          name: product.name || "",
+          slug: product.slug || "",
+          description: product.description || "",
+          shortdescription: product.shortdescription || "",
+          price: product.price?.toString() || "",
+          oldPrice: product.oldPrice?.toString() || "",
+          discount: product.discount || 0,
+          stockAmount: product.stockAmount?.toString() || "",
+          availableSizes: product.availableSizes || "",
+          availableColors: product.availableColors || "",
+          isFeatured: !!product.isFeatured,
+          isPopular: !!product.isPopular,
+          isNewArrival: !!product.isNewArrival,
+          isSlider: !!product.isSlider,
+          isActive: !!product.isActive,
+          categoryId: product.categoryId || "",
+          mainImage: product.mainImage || "",
+          images: (product.images || []).map((img) => img.url),
+          buyingPrice: product.buyingPrice ? String(product.buyingPrice) : "",
+          brand: product.brand || "",
+          sku: product.sku || "",
+          gtin: product.gtin || "",
+          metaTitle: product.metaTitle || "",
+          metaDescription: product.metaDescription || "",
+        });
 
         setCategories(categories);
       } catch (error) {
         console.error("Error fetching data:", error);
-        toast.error(error.message || "Failed to load data.");
+        toast.error(error.message || "Could not load that product");
       } finally {
         setLoading(false);
       }
     }
     fetchData();
-  }, [id, setValue, router]);
+  }, [id, form, router]);
 
-  // Effect for automatic discount calculation
+  // The discount is worked out from the two prices, never typed.
   useEffect(() => {
-    const subscription = watch((value, { name }) => {
+    const subscription = form.watch((value, { name }) => {
       if (name === "price" || name === "oldPrice") {
         const price = parseFloat(value.price);
         const oldPrice = parseFloat(value.oldPrice);
 
         if (oldPrice > price && !isNaN(price) && !isNaN(oldPrice)) {
-          const discount = ((oldPrice - price) / oldPrice) * 100;
-          setValue("discount", Math.round(discount));
+          form.setValue("discount", Math.round(((oldPrice - price) / oldPrice) * 100));
         } else {
-          setValue("discount", 0);
+          form.setValue("discount", 0);
         }
       }
     });
 
     return () => subscription.unsubscribe();
-  }, [watch, setValue]);
+  }, [form]);
 
-  const images = watch("images");
-  const mainImage = watch("mainImage");
-
-  async function onSubmit(data) {
-    setSubmitting(true);
+  async function handleUpdate(data) {
+    setSaving(true);
     try {
       const payload = {
+        ...data,
         id,
-        name: data.name,
-        slug: data.slug,
-        description: data.description,
-        shortdescription: data.shortdescription,
         price: parseFloat(data.price),
         oldPrice: data.oldPrice ? parseFloat(data.oldPrice) : null,
-        discount: data.discount,
-        stockAmount: parseInt(data.stockAmount),
-        availableSizes: data.availableSizes,
-        availableColors: data.availableColors,
-        isFeatured: data.isFeatured,
-        isPopular: data.isPopular,
-        isNewArrival: data.isNewArrival,
-        isSlider: data.isSlider,
-        isActive: data.isActive, // New field
-        categoryId: data.categoryId,
-        mainImage: data.mainImage,
-        images: data.images,
+        stockAmount: parseInt(data.stockAmount, 10),
       };
 
       const response = await fetch("/api/admin/product", {
@@ -188,529 +211,553 @@ export default function EditProduct() {
       });
 
       if (response.ok) {
-        toast.success("Product updated successfully! 🚀");
+        toast.success("Product saved");
         router.push("/dashboard/product/manage");
       } else {
         const { error } = await response.json();
-        throw new Error(error || "Failed to update product.");
+        throw new Error(error || "Could not save the product");
       }
     } catch (error) {
       console.error("Error updating product:", error);
-      toast.error(error.message || "Failed to update product.");
+      toast.error(error.message || "Could not save the product");
     } finally {
-      setSubmitting(false);
+      setSaving(false);
     }
   }
 
-  const handleSelectMainImage = (urls) => {
-    setValue("mainImage", urls);
+  function handleSelectMainImage(url) {
+    form.setValue("mainImage", url, { shouldValidate: true });
     setMainImageViewerOpen(false);
-  };
+  }
 
-  const handleSelectImages = (urls) => {
-    setValue("images", urls);
+  function handleSelectImages(urls) {
+    form.setValue("images", urls);
     setImagesViewerOpen(false);
-  };
+  }
 
-  const handleRemoveImage = (indexToRemove) => {
-    const newImages = images.filter((_, index) => index !== indexToRemove);
-    setValue("images", newImages);
-  };
+  const discount = form.watch("discount");
+  const price = parseFloat(form.watch("price"));
+  const buyingPrice = parseFloat(form.watch("buyingPrice"));
+  const margin =
+    buyingPrice > 0 && price > 0 ? ((price - buyingPrice) / buyingPrice) * 100 : null;
 
+  // The skeleton mirrors the real sections, so the page does not jump when
+  // the product arrives.
   if (loading) {
     return (
-      <div className="container mx-auto p-4 md:p-8 max-w-full bg-gray-100 min-h-screen font-sans">
-        <Card className="shadow-2xl border-none rounded-2xl overflow-hidden">
-          <CardHeader className="bg-gradient-to-r from-gray-800 to-gray-600 p-6">
-            <Skeleton className="h-8 w-48 bg-gray-500 rounded-lg" />
-          </CardHeader>
-          <CardContent className="p-6 bg-white space-y-6">
-            {[...Array(9)].map((_, i) => (
-              <div key={i} className="space-y-2">
-                <Skeleton className="h-5 w-24 bg-gray-200 rounded-md" />
-                <Skeleton className="h-10 w-full bg-gray-200 rounded-lg" />
-              </div>
-            ))}
-            <div className="flex justify-end space-x-3 mt-8">
-              <Skeleton className="h-10 w-24 bg-gray-200 rounded-lg" />
-              <Skeleton className="h-10 w-36 bg-gray-200 rounded-lg" />
+      <div className="space-y-6 p-4 sm:p-6">
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-44" />
+          <Skeleton className="h-4 w-72" />
+        </div>
+        {[4, 4, 3].map((rows, section) => (
+          <div
+            key={section}
+            className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900"
+          >
+            <div className="border-b border-gray-100 dark:border-gray-800 px-5 py-4">
+              <Skeleton className="h-4 w-32" />
             </div>
-          </CardContent>
-        </Card>
+            <div className="space-y-4 p-5">
+              {Array.from({ length: rows }).map((_, row) => (
+                <div key={row} className="space-y-2">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-9 w-full" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
 
   return (
-    <div className="container mx-auto p-4 md:p-8 max-w-full bg-gray-100 min-h-screen font-sans text-gray-800">
-      <div className="flex items-center space-x-4 mb-6">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => router.back()}
-          className="rounded-full h-10 w-10 text-gray-600 hover:bg-gray-200 transition-colors"
-          aria-label="Go back"
+    <div className="space-y-6 p-4 sm:p-6">
+      <AdminPageHeader
+        title="Edit product"
+        description="Change what customers see in the catalogue"
+      />
+
+      <Form {...form}>
+        <form
+          onSubmit={form.handleSubmit(handleUpdate)}
+          onInput={() => setEdited(true)}
+          className="space-y-6"
         >
-          <ArrowLeft className="h-6 w-6" />
-        </Button>
-        <h1 className="text-3xl font-bold text-gray-900 tracking-tight">
-          Edit Product
-        </h1>
-      </div>
-
-      <Card className="shadow-2xl border-none rounded-2xl overflow-hidden">
-        <CardHeader className="bg-gradient-to-r from-gray-800 to-gray-600 p-6">
-          <CardTitle className="text-2xl font-bold text-white tracking-tight">
-            Product Details
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-6 bg-white">
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <Label htmlFor="name" className="text-gray-900 font-medium">
-                  Name
-                </Label>
-                <Input
-                  id="name"
-                  {...register("name", { required: "Name is required" })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                />
-                {errors.name && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.name.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="slug" className="text-gray-900 font-medium">
-                  Slug
-                </Label>
-                <Input
-                  id="slug"
-                  {...register("slug", { required: "Slug is required" })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                />
-                {errors.slug && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.slug.message}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label
-                htmlFor="shortdescription"
-                className="text-gray-900 font-medium"
-              >
-                Short Description
-              </Label>
-              <Textarea
-                id="shortdescription"
-                {...register("shortdescription")}
-                rows={3}
-                maxLength={200}
-                placeholder="A brief summary of the product (max 200 characters)"
-                className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-              />
-              {errors.shortdescription && (
-                <p className="text-red-500 text-sm mt-1">
-                  {errors.shortdescription.message}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label
-                htmlFor="description"
-                className="text-gray-900 font-medium"
-              >
-                Description
-              </Label>
-              <Controller
-                name="description"
-                control={form.control}
-                render={({ field }) => (
-                  <ReactQuill
-                    id="description"
-                    theme="snow"
-                    value={field.value}
-                    onChange={field.onChange}
-                    className="bg-white rounded-lg"
-                  />
-                )}
-              />
-              {errors.description && (
-                <p className="text-red-500 text-sm mt-1">
-                  {errors.description.message}
-                </p>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="space-y-2">
-                <Label htmlFor="price" className="text-gray-900 font-medium">
-                  Price
-                </Label>
-                <Input
-                  id="price"
-                  type="number"
-                  step="0.01"
-                  {...register("price", {
-                    required: "Price is required",
-                    min: { value: 0, message: "Price must be positive" },
-                    onChange: (e) => {
-                      setValue("price", e.target.value);
-                      trigger("oldPrice");
-                    },
-                  })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                />
-                {errors.price && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.price.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="oldPrice" className="text-gray-900 font-medium">
-                  Old Price
-                </Label>
-                <Input
-                  id="oldPrice"
-                  type="number"
-                  step="0.01"
-                  {...register("oldPrice", {
-                    min: {
-                      value: 0,
-                      message: "Old price must be non-negative",
-                    },
-                    validate: (value) =>
-                      !value ||
-                      parseFloat(value) >= parseFloat(watch("price")) ||
-                      "Old price must be greater than or equal to current price",
-                  })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                />
-                {errors.oldPrice && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.oldPrice.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="discount" className="text-gray-900 font-medium">
-                  Discount (%)
-                </Label>
-                <Input
-                  id="discount"
-                  type="number"
-                  {...register("discount")}
-                  readOnly
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <Label
-                  htmlFor="stockAmount"
-                  className="text-gray-900 font-medium"
-                >
-                  Stock Amount
-                </Label>
-                <Input
-                  id="stockAmount"
-                  type="number"
-                  {...register("stockAmount", {
-                    required: "Stock amount is required",
-                    min: { value: 0, message: "Stock must be non-negative" },
-                  })}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                />
-                {errors.stockAmount && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.stockAmount.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label
-                  htmlFor="categoryId"
-                  className="text-gray-900 font-medium"
-                >
-                  Category
-                </Label>
-                <Controller
-                  name="categoryId"
-                  control={form.control}
-                  rules={{ required: "Category is required" }}
-                  render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger
-                        id="categoryId"
-                        className="border-gray-300 bg-white text-gray-900 rounded-lg shadow-sm"
-                      >
-                        <SelectValue placeholder="Select category" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-white border-gray-300">
-                        {categories.map((category) => (
-                          <SelectItem key={category.id} value={category.id}>
-                            {category.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                />
-                {errors.categoryId && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.categoryId.message}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <Label
-                  htmlFor="availableSizes"
-                  className="text-gray-900 font-medium"
-                >
-                  Available Sizes (comma-separated)
-                </Label>
-                <Input
-                  id="availableSizes"
-                  {...register("availableSizes")}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                  placeholder="e.g., S, M, L, XL"
-                />
-                {errors.availableSizes && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.availableSizes.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label
-                  htmlFor="availableColors"
-                  className="text-gray-900 font-medium"
-                >
-                  Available Colors (comma-separated)
-                </Label>
-                <Input
-                  id="availableColors"
-                  {...register("availableColors")}
-                  className="border-gray-300 focus:ring-teal-500 rounded-lg shadow-sm"
-                  placeholder="e.g., Red, Blue, Black"
-                />
-                {errors.availableColors && (
-                  <p className="text-red-500 text-sm mt-1">
-                    {errors.availableColors.message}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-6 items-center pt-2 pb-2">
-              <div className="flex items-center space-x-2">
-                <Label
-                  htmlFor="isFeatured"
-                  className="text-gray-900 font-medium"
-                >
-                  Featured
-                </Label>
-                <Switch
-                  id="isFeatured"
-                  checked={watch("isFeatured")}
-                  onCheckedChange={(checked) => setValue("isFeatured", checked)}
-                  className="data-[state=checked]:bg-teal-500"
-                />
-              </div>
-              <div className="flex items-center space-x-2">
-                <Label
-                  htmlFor="isPopular"
-                  className="text-gray-900 font-medium"
-                >
-                  Popular
-                </Label>
-                <Switch
-                  id="isPopular"
-                  checked={watch("isPopular")}
-                  onCheckedChange={(checked) => setValue("isPopular", checked)}
-                  className="data-[state=checked]:bg-teal-500"
-                />
-              </div>
-              <div className="flex items-center space-x-2">
-                <Label
-                  htmlFor="isNewArrival"
-                  className="text-gray-900 font-medium"
-                >
-                  New Arrival
-                </Label>
-                <Switch
-                  id="isNewArrival"
-                  checked={watch("isNewArrival")}
-                  onCheckedChange={(checked) =>
-                    setValue("isNewArrival", checked)
-                  }
-                  className="data-[state=checked]:bg-teal-500"
-                />
-              </div>
-              <div className="flex items-center space-x-2">
-                <Label htmlFor="isSlider" className="text-gray-900 font-medium">
-                  Slider
-                </Label>
-                <Switch
-                  id="isSlider"
-                  checked={watch("isSlider")}
-                  onCheckedChange={(checked) => setValue("isSlider", checked)}
-                  className="data-[state=checked]:bg-teal-500"
-                />
-              </div>
-              <div className="flex items-center space-x-2">
-                <Label htmlFor="isActive" className="text-gray-900 font-medium">
-                  Active
-                </Label>
-                <Switch
-                  id="isActive"
-                  checked={watch("isActive")}
-                  onCheckedChange={(checked) => setValue("isActive", checked)}
-                  className="data-[state=checked]:bg-teal-500"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="mainImage" className="text-gray-900 font-medium">
-                Main Image
-              </Label>
-              <div className="flex items-center space-x-3">
-                <Avatar className="h-16 w-16 border-2 border-gray-200 shadow-sm">
-                  {mainImage ? (
-                    <AvatarImage
-                      src={mainImage}
-                      alt="Main product image"
-                      className="object-cover"
+          <Section title="Basics">
+            <FormField
+              control={form.control}
+              name="name"
+              rules={{ required: "Give the product a name" }}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Name</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      onChange={(e) => {
+                        field.onChange(e);
+                        if (!slugEdited.current) {
+                          form.setValue("slug", slugify(e.target.value), {
+                            shouldValidate: form.formState.isSubmitted,
+                          });
+                        }
+                      }}
+                      placeholder="Samsung Galaxy A55 5G"
                     />
-                  ) : (
-                    <AvatarFallback className="bg-gray-200 text-gray-600 font-semibold">
-                      <ImagePlus className="h-8 w-8" />
-                    </AvatarFallback>
-                  )}
-                </Avatar>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setMainImageViewerOpen(true)}
-                  className="flex-grow justify-start border-gray-300 hover:bg-gray-100 rounded-lg font-medium shadow-sm transition-colors text-gray-700"
-                >
-                  {mainImage ? (
-                    <span className="truncate">
-                      {mainImage.split("/").pop()}
-                    </span>
-                  ) : (
-                    <>
-                      <ImagePlus className="h-5 w-5 mr-2" /> Select Main Image
-                    </>
-                  )}
-                </Button>
-                {mainImage && (
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="icon"
-                    onClick={() => setValue("mainImage", "")}
-                    className="rounded-lg shadow-sm"
-                    aria-label="Remove main image"
-                  >
-                    <Trash2 className="h-5 w-5" />
-                  </Button>
-                )}
-              </div>
-              {errors.mainImage && (
-                <p className="text-red-500 text-sm mt-1">
-                  {errors.mainImage.message}
-                </p>
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
               )}
+            />
+
+            <FormField
+              control={form.control}
+              name="slug"
+              rules={{
+                required: "The product needs a link",
+                validate: (value) => slugError(value) || true,
+              }}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Link</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      onChange={(e) => {
+                        slugEdited.current = true;
+                        field.onChange(e);
+                      }}
+                      onBlur={(e) => {
+                        field.onChange(slugify(e.target.value));
+                        field.onBlur();
+                      }}
+                      placeholder="samsung-galaxy-a55-5g"
+                    />
+                  </FormControl>
+                  {/* The one line of this form that shows the customer's view. */}
+                  <p className="font-mono text-xs text-gray-500 dark:text-gray-400">
+                    dchinmart.com/{field.value || "product-link"}
+                  </p>
+                  {/* Changing it breaks any link already shared or indexed. */}
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Existing links to this product stop working if you change this
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="shortdescription"
+              rules={{ required: "Write a short description, it is used in Google results too" }}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Short description</FormLabel>
+                  <FormControl>
+                    <Textarea
+                      {...field}
+                      placeholder="One or two lines, shown in listings and in Google results"
+                      rows={2}
+                      maxLength={200}
+                    />
+                  </FormControl>
+                  <p className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                    {(field.value || "").length}/200
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="description"
+              render={() => (
+                <FormItem>
+                  <FormLabel className="flex items-baseline">
+                    Full description
+                    <Optional />
+                  </FormLabel>
+                  <FormControl>
+                    <Controller
+                      name="description"
+                      control={form.control}
+                      render={({ field: { onChange, value } }) => (
+                        <div className="overflow-hidden rounded-md border border-input [&_.ql-container]:min-h-[180px] [&_.ql-container]:border-0 [&_.ql-toolbar]:border-0 [&_.ql-toolbar]:border-b [&_.ql-toolbar]:border-gray-100 dark:border-gray-800">
+                          <ReactQuill
+                            theme="snow"
+                            value={value}
+                            onChange={(html) => {
+                              if (!value && (html === "" || html === "<p><br></p>")) return;
+                              onChange(html);
+                            }}
+                            modules={quillModules}
+                            placeholder="Specifications, what is in the box, warranty"
+                          />
+                        </div>
+                      )}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </Section>
+
+          {/* The money. Kept on one row so the margin reads at a glance. */}
+          <Section
+            title="Price and stock"
+            hint="Set an old price to show a discount on the product page"
+          >
+            {/* items-start: the Discount cell has an extra helper line the
+                other three do not, and a grid's default align-items:stretch
+                would otherwise force every label to match its height. */}
+            <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <FormField
+                control={form.control}
+                name="price"
+                rules={{
+                  required: "Set a price",
+                  min: { value: 0, message: "Price cannot be negative" },
+                }}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Price ৳</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        type="number"
+                        step="0.01"
+                        placeholder="0"
+                        onChange={(e) => {
+                          field.onChange(e);
+                          form.trigger("oldPrice");
+                        }}
+                        className="tabular-nums"
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="oldPrice"
+                rules={{
+                  min: { value: 0, message: "Old price cannot be negative" },
+                  validate: (value) =>
+                    !value ||
+                    parseFloat(value) >= parseFloat(form.getValues("price")) ||
+                    "The old price has to be higher than the price",
+                }}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="flex items-baseline">
+                      Old price ৳
+                      <Optional />
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        type="number"
+                        step="0.01"
+                        placeholder="0"
+                        className="tabular-nums"
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Worked out from the two prices, so it is shown rather than
+                  offered as a field that looks editable but is not. */}
+              <FormItem>
+                <FormLabel>Discount</FormLabel>
+                <div className="flex h-9 items-center rounded-md border border-dashed border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 px-3 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                  {discount > 0 ? `${discount}% off` : "—"}
+                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Worked out for you</p>
+              </FormItem>
+
+              <FormField
+                control={form.control}
+                name="stockAmount"
+                rules={{
+                  required: "Set how many are in stock",
+                  min: { value: 0, message: "Stock cannot be negative" },
+                }}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>In stock</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        type="number"
+                        placeholder="0"
+                        className="tabular-nums"
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="images" className="text-gray-900 font-medium">
-                Additional Images (up to 5)
-              </Label>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setImagesViewerOpen(true)}
-                className="w-full justify-start border-gray-300 hover:bg-gray-100 rounded-lg font-medium shadow-sm transition-colors text-gray-700"
-              >
-                {images.length > 0 ? (
-                  `${images.length} image(s) selected`
-                ) : (
-                  <>
-                    <ImagePlus className="h-5 w-5 mr-2" /> Select Additional
-                    Images
-                  </>
+            {margin !== null && (
+              <p className="text-sm tabular-nums text-gray-500 dark:text-gray-400">
+                Margin on your cost:{" "}
+                <span
+                  className={`font-medium ${
+                    margin >= 20
+                      ? "text-emerald-600"
+                      : margin >= 10
+                      ? "text-amber-700"
+                      : "text-red-600"
+                  }`}
+                >
+                  {margin.toFixed(1)}%
+                </span>
+              </p>
+            )}
+          </Section>
+
+          <Section title="Category and variants">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <FormField
+                control={form.control}
+                name="categoryId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Category</FormLabel>
+                    <FormControl>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Choose a category" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {categories.map((category) => (
+                            <SelectItem key={category.id} value={category.id}>
+                              {category.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
                 )}
-              </Button>
-              {images.length > 0 && (
-                <div className="flex flex-wrap gap-3 mt-3 p-2 border border-gray-200 rounded-lg bg-gray-50">
-                  {images.map((url, index) => (
-                    <div key={index} className="relative group flex-shrink-0">
-                      <img
-                        src={url}
-                        alt={`Additional image ${index + 1}`}
-                        className="h-20 w-20 object-cover rounded-md border border-gray-300 shadow-sm"
-                      />
+              />
+
+              <FormField
+                control={form.control}
+                name="availableSizes"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="flex items-baseline">
+                      Sizes
+                      <Optional />
+                    </FormLabel>
+                    <FormControl>
+                      <Input {...field} placeholder="S, M, L, XL" />
+                    </FormControl>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Separate with commas</p>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="availableColors"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="flex items-baseline">
+                      Colours
+                      <Optional />
+                    </FormLabel>
+                    <FormControl>
+                      <Input {...field} placeholder="Black, Blue, Green" />
+                    </FormControl>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Separate with commas</p>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </Section>
+
+          <Section title="Photos" hint="The first one is what customers see in listings">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <FormField
+                control={form.control}
+                name="mainImage"
+                rules={{ required: "Choose the main photo" }}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Main photo</FormLabel>
+                    {/* A product is not round, so it is previewed as the
+                        rectangle it will appear in. */}
+                    {field.value ? (
+                      <div className="relative size-32 overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60">
+                        <Image
+                          src={field.value}
+                          alt="The main product photo"
+                          fill
+                          sizes="128px"
+                          className="object-contain p-2"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => form.setValue("mainImage", "")}
+                          aria-label="Remove the main photo"
+                          className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-sm bg-gray-900/70 text-white transition-colors hover:bg-gray-900"
+                        >
+                          <X className="size-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setMainImageViewerOpen(true)}
+                        className="flex size-32 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 transition-colors hover:border-gray-400 hover:dark:border-gray-500 hover:text-gray-900 hover:dark:text-gray-100"
+                      >
+                        <ImagePlus className="size-5" aria-hidden="true" />
+                        <span className="text-xs">Choose a photo</span>
+                      </button>
+                    )}
+                    {field.value && (
                       <Button
                         type="button"
-                        variant="destructive"
-                        size="icon"
-                        className="absolute -top-2 -right-2 h-6 w-6 rounded-full opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
-                        onClick={() => handleRemoveImage(index)}
-                        aria-label={`Remove image ${index + 1}`}
+                        variant="outline"
+                        size="sm"
+                        // w-fit: FormItem is a grid, which would otherwise
+                        // stretch this to the full column width.
+                        className="w-fit"
+                        onClick={() => setMainImageViewerOpen(true)}
                       >
-                        <Trash2 className="h-4 w-4" />
+                        Change
                       </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    )}
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-            <div className="flex justify-end space-x-3 pt-6">
+              <FormField
+                control={form.control}
+                name="images"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="flex items-baseline">
+                      More photos
+                      <span className="ml-2 text-xs font-normal tabular-nums text-gray-500 dark:text-gray-400">
+                        {field.value.length}/10
+                      </span>
+                    </FormLabel>
+                    <div className="flex flex-wrap gap-2">
+                      {field.value.map((url, index) => (
+                        <div
+                          key={url}
+                          className="group relative size-16 overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60"
+                        >
+                          <Image
+                            src={url}
+                            alt={`Photo ${index + 1}`}
+                            fill
+                            sizes="64px"
+                            className="object-contain p-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              form.setValue(
+                                "images",
+                                field.value.filter((_, i) => i !== index)
+                              )
+                            }
+                            aria-label={`Remove photo ${index + 1}`}
+                            className="absolute right-0.5 top-0.5 flex size-4 items-center justify-center rounded-sm bg-gray-900/70 text-white opacity-0 transition-opacity hover:bg-gray-900 focus-visible:opacity-100 group-hover:opacity-100"
+                          >
+                            <X className="size-2.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                      {field.value.length < 10 && (
+                        <button
+                          type="button"
+                          onClick={() => setImagesViewerOpen(true)}
+                          aria-label="Choose more photos"
+                          className="flex size-16 items-center justify-center rounded-md border border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 transition-colors hover:border-gray-400 hover:dark:border-gray-500 hover:text-gray-900 hover:dark:text-gray-100"
+                        >
+                          <ImagePlus className="size-5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </Section>
+
+          <Section title="Where it shows" hint="Turn off Live to keep it hidden from the shop">
+            <div className="flex flex-wrap gap-x-8 gap-y-4">
+              {[
+                ["isActive", "Live"],
+                ["isFeatured", "Featured"],
+                ["isPopular", "Popular"],
+                ["isNewArrival", "New arrival"],
+                ["isSlider", "On the slider"],
+              ].map(([name, label]) => (
+                <FormField
+                  key={name}
+                  control={form.control}
+                  name={name}
+                  render={({ field }) => (
+                    <FormItem className="flex items-center gap-2 space-y-0">
+                      <FormControl>
+                        <Switch checked={field.value} onCheckedChange={field.onChange} />
+                      </FormControl>
+                      <FormLabel className="font-normal">{label}</FormLabel>
+                    </FormItem>
+                  )}
+                />
+              ))}
+            </div>
+          </Section>
+
+          <ProductExtraFields register={form.register} watch={form.watch} />
+
+          {/* Save from anywhere in the form, not only at the end of it.
+              Sticky rather than fixed, so it spans the content area on its
+              own and keeps working when the sidebar is collapsed. */}
+          <div className="sticky bottom-0 -mx-4 border-t border-gray-200 dark:border-gray-700 bg-white/95 dark:bg-gray-900/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+            <div className="flex items-center justify-end gap-3">
+              {edited && !saving && (
+                <span className="mr-auto text-sm text-gray-500 dark:text-gray-400">Not saved yet</span>
+              )}
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => router.push("/dashboard/product/manage")}
-                className="border-gray-300 bg-white text-gray-900 hover:bg-gray-100 rounded-lg font-medium shadow-sm transition-all duration-200"
-                disabled={submitting}
+                disabled={saving}
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={submitting}
-                className=" rounded-lg font-medium shadow-sm transition-all duration-200"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="h-5 w-5 animate-spin mr-2" />{" "}
-                    Updating...
-                  </>
-                ) : (
-                  "Update Product"
-                )}
+              <Button type="submit" disabled={saving} className="gap-2">
+                {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                {saving ? "Saving" : "Save changes"}
               </Button>
             </div>
-          </form>
-        </CardContent>
-      </Card>
+          </div>
+        </form>
+      </Form>
 
-      {/* Conditional rendering of ImageViewer modals */}
       {mainImageViewerOpen && (
         <ImageViewer
           onSelect={handleSelectMainImage}

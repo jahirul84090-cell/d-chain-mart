@@ -1,31 +1,24 @@
 import ContactClient from "@/components/others/ContactClient";
+import { toJsonLd } from "@/lib/jsonld";
+import {
+  ORGANIZATION_ID,
+  POSTAL_ADDRESS_JSONLD,
+  SITE_NAME as siteName,
+  SITE_URL as siteUrl,
+  SOCIAL_URLS,
+  SUPPORT_EMAIL as supportEmail,
+  SUPPORT_PHONE as supportPhone,
+} from "@/lib/site";
 
-const siteName = process.env.SITE_NAME || "D Chin Mart";
-
-const siteUrl = (
-  process.env.BASE_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  "https://dchinmart.com"
-).replace(/\/+$/, "");
 
 const canonicalPath = "/contact";
 const pageUrl = `${siteUrl}${canonicalPath}`;
-const ogImage = `${siteUrl}/og-contact.png`;
-
-const supportEmail =
-  process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "support@dchinmart.com";
-
-const supportPhone =
-  process.env.NEXT_PUBLIC_SUPPORT_PHONE || "+8801700000000";
-
-const formattedPhone =
-  process.env.NEXT_PUBLIC_SUPPORT_PHONE_DISPLAY || "+880 1700-000000";
+const ogImage = `${siteUrl}/og-default.png`;
 
 export const metadata = {
   metadataBase: new URL(siteUrl),
 
-  title: `Contact Us `,
+  title: "Contact Us – Customer Support in Bangladesh",
 
   description:
     "Contact D Chin Mart Bangladesh for order support, product inquiries, delivery updates, return help, EMI questions and customer service assistance.",
@@ -101,17 +94,15 @@ export default function ContactPage() {
     },
     about: {
       "@type": "OnlineStore",
-      "@id": `${siteUrl}#organization`,
+      "@id": ORGANIZATION_ID,
       name: siteName,
       url: siteUrl,
       logo: `${siteUrl}/logo.png`,
       image: `${siteUrl}/og-default.png`,
       email: supportEmail,
       telephone: supportPhone,
-      address: {
-        "@type": "PostalAddress",
-        addressCountry: "BD",
-      },
+      address: POSTAL_ADDRESS_JSONLD,
+      ...(SOCIAL_URLS.length > 0 && { sameAs: SOCIAL_URLS }),
       areaServed: {
         "@type": "Country",
         name: "Bangladesh",
@@ -157,65 +148,22 @@ export default function ContactPage() {
     ],
   };
 
-  const faqJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    "@id": `${pageUrl}#faq`,
-    mainEntity: [
-      {
-        "@type": "Question",
-        name: "How can I contact D Chin Mart?",
-        acceptedAnswer: {
-          "@type": "Answer",
-          text: `You can contact D Chin Mart by phone at ${formattedPhone} or by email at ${supportEmail}.`,
-        },
-      },
-      {
-        "@type": "Question",
-        name: "Can I contact D Chin Mart for order support?",
-        acceptedAnswer: {
-          "@type": "Answer",
-          text: "Yes, you can contact D Chin Mart for order updates, delivery information, product questions and return support.",
-        },
-      },
-      {
-        "@type": "Question",
-        name: "Does D Chin Mart provide EMI support?",
-        acceptedAnswer: {
-          "@type": "Answer",
-          text: "Yes, D Chin Mart provides support for eligible EMI or installment product inquiries.",
-        },
-      },
-    ],
-  };
-
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(contactPageJsonLd),
+          __html: toJsonLd(contactPageJsonLd),
         }}
       />
 
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(breadcrumbJsonLd),
+          __html: toJsonLd(breadcrumbJsonLd),
         }}
       />
 
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify(faqJsonLd),
-        }}
-      />
-
-      <h1 className="sr-only">
-        Contact D Chin Mart Bangladesh - Customer Support, Order Help, Delivery,
-        Returns and EMI Support
-      </h1>
 
       <ContactClient />
     </>

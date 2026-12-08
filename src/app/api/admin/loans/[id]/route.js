@@ -8,8 +8,13 @@ import { prisma } from "@/lib/prisma";
 import {
   isAdminUser,
   calcFlatProductPriceEmi,
+  collectedTotal,
   f2,
 } from "@/lib/loan-utils";
+import { withSignedDocuments } from "@/lib/loan-documents";
+import { MAX_INTEREST_PCT, MAX_TENURE_MONTHS } from "@/lib/loan-plans";
+import { cleanText } from "@/lib/sanitize";
+import { markOverdueInstallments, toStaffLoan, writeLoanAudit } from "@/lib/loan-service";
 
 const LOAN_INCLUDE = {
   user: {
@@ -49,6 +54,10 @@ const LOAN_INCLUDE = {
     orderBy: { installmentNo: "asc" },
   },
   documents: true,
+  auditLogs: {
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  },
   payments: {
     orderBy: { createdAt: "desc" },
     include: {
@@ -64,9 +73,8 @@ const LOAN_INCLUDE = {
 };
 
 function enrichLoan(loan) {
-  const totalCollected = (loan.payments || [])
-    .filter((payment) => payment.status === "SUCCESS")
-    .reduce((sum, payment) => sum + Number(payment.amount), 0);
+  // Successful payments minus refunds.
+  const totalCollected = collectedTotal(loan.payments || []);
 
   const totalOutstanding = (loan.installments || []).reduce(
     (sum, installment) => sum + Number(installment.remainingAmount || 0),
@@ -110,39 +118,9 @@ export async function GET(req, { params }) {
       return NextResponse.json({ error: "Loan not found." }, { status: 404 });
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const toOverdue = (loan.installments || []).filter(
-      (installment) =>
-        ["UNPAID", "PARTIAL"].includes(installment.status) &&
-        new Date(installment.dueDate) < today
-    );
-
-    if (toOverdue.length > 0) {
-      await Promise.all(
-        toOverdue.map((installment) =>
-          prisma.installmentPayment.update({
-            where: { id: installment.id },
-            data: {
-              status: "OVERDUE",
-              lateFee:
-                installment.lateFee > 0
-                  ? installment.lateFee
-                  : loan.lateFee,
-              remainingAmount: f2(
-                Math.max(
-                  0,
-                  Number(installment.amount) +
-                    Number(installment.lateFee > 0 ? installment.lateFee : loan.lateFee) -
-                    Number(installment.paidAmount)
-                )
-              ),
-            },
-          })
-        )
-      );
-
+    // Normally done by the daily job; done here too so the page is always current.
+    const marked = await markOverdueInstallments({ loanId: id });
+    if (marked > 0) {
       loan = await prisma.loanApplication.findUnique({
         where: { id },
         include: LOAN_INCLUDE,
@@ -150,7 +128,7 @@ export async function GET(req, { params }) {
     }
 
     return NextResponse.json({
-      loan: enrichLoan(loan),
+      loan: withSignedDocuments(enrichLoan(toStaffLoan(loan))),
     });
   } catch (err) {
     console.error("[GET /api/admin/loans/[id]]", err);
@@ -172,15 +150,9 @@ export async function PATCH(req, { params }) {
 
     const { id } = await params;
 
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
 
-    const {
-      adminNote,
-      interestRate,
-      tenureMonths,
-      lateFee,
-      gracePeriodDays,
-    } = body;
+    const { interestRate, tenureMonths, lateFee, gracePeriodDays } = body;
 
     const loan = await prisma.loanApplication.findUnique({
       where: { id },
@@ -197,22 +169,45 @@ export async function PATCH(req, { params }) {
       );
     }
 
-    let recalc = {};
+    const data = {};
+
+    if (body.adminNote !== undefined) {
+      data.adminNote = cleanText(body.adminNote, 1000) || null;
+    }
+
+    if (lateFee !== undefined) {
+      const fee = Number(lateFee);
+      if (!Number.isFinite(fee) || fee < 0 || fee > 100000) {
+        return NextResponse.json({ error: "Late fee must be 0 or more." }, { status: 400 });
+      }
+      data.lateFee = f2(fee);
+    }
+
+    if (gracePeriodDays !== undefined) {
+      const days = Number(gracePeriodDays);
+      if (!Number.isInteger(days) || days < 0 || days > 60) {
+        return NextResponse.json(
+          { error: "Grace period must be a whole number of days between 0 and 60." },
+          { status: 400 }
+        );
+      }
+      data.gracePeriodDays = days;
+    }
 
     if (interestRate !== undefined || tenureMonths !== undefined) {
       const rate = Number(interestRate ?? loan.interestRate);
       const tenure = Number(tenureMonths ?? loan.tenureMonths);
 
-      if (![3, 6].includes(tenure)) {
+      if (!Number.isInteger(tenure) || tenure < 1 || tenure > MAX_TENURE_MONTHS) {
         return NextResponse.json(
-          { error: "Invalid tenureMonths. Allowed: 3, 6." },
+          { error: `Plan length must be between 1 and ${MAX_TENURE_MONTHS} months.` },
           { status: 400 }
         );
       }
 
-      if (Number.isNaN(rate) || rate < 0) {
+      if (!Number.isFinite(rate) || rate < 0 || rate > MAX_INTEREST_PCT) {
         return NextResponse.json(
-          { error: "Invalid interestRate." },
+          { error: `Interest rate must be between 0 and ${MAX_INTEREST_PCT}%.` },
           { status: 400 }
         );
       }
@@ -224,29 +219,25 @@ export async function PATCH(req, { params }) {
         tenure
       );
 
-      recalc = {
+      Object.assign(data, {
         interestRate: rate,
         tenureMonths: tenure,
         monthlyEmi: result.monthlyEmi,
         totalPayable: result.totalPayable,
-      };
+      });
     }
 
-    const updated = await prisma.loanApplication.update({
-      where: { id },
-      data: {
-        ...(adminNote !== undefined && {
-          adminNote: adminNote?.trim() || null,
-        }),
-        ...(lateFee !== undefined && {
-          lateFee: Number(lateFee),
-        }),
-        ...(gracePeriodDays !== undefined && {
-          gracePeriodDays: Number(gracePeriodDays),
-        }),
-        ...recalc,
-        status: "REVIEWING",
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      await writeLoanAudit(tx, {
+        loanId: id,
+        actor: current,
+        action: "edit_terms",
+        details: { changes: data },
+      });
+      return tx.loanApplication.update({
+        where: { id },
+        data: { ...data, status: "REVIEWING" },
+      });
     });
 
     return NextResponse.json({

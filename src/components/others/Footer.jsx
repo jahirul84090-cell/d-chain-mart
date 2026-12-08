@@ -7,82 +7,67 @@ import {
   Facebook,
   Instagram,
   Youtube,
-  ChevronRight,
   ShieldCheck,
   Truck,
   RotateCcw,
   CreditCard,
   BadgeCheck,
   MessageCircle,
-  Headphones,
-  Smartphone,
-  Laptop,
-  Watch,
-  PackageCheck,
-  WalletCards,
-  ShoppingBag,
 } from "lucide-react";
+import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { toJsonLd } from "@/lib/jsonld";
 
-const siteName = process.env.SITE_NAME || "D Chin Mart";
+import {
+  BUSINESS_ADDRESS_LINE,
+  ORGANIZATION_ID,
+  POSTAL_ADDRESS_JSONLD,
+  SITE_NAME as siteName,
+  SITE_URL as siteUrl,
+  SOCIAL_LINKS,
+  SOCIAL_URLS,
+  SUPPORT_EMAIL as supportEmail,
+  SUPPORT_PHONE,
+  SUPPORT_PHONE_DISPLAY as phoneNumber,
+  SUPPORT_WHATSAPP,
+} from "@/lib/site";
 
-const siteUrl = (
-  process.env.BASE_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  "https://dchinmart.com"
-).replace(/\/+$/, "");
+const phoneHref = `tel:${SUPPORT_PHONE}`;
+const whatsappHref = `https://wa.me/${SUPPORT_WHATSAPP}`;
 
-const phoneNumber = "01923363194";
-const phoneHref = "tel:+8801923363194";
-const whatsappHref = "https://wa.me/8801923363194";
-const supportEmail = "dchinmart@gmail.com";
+// Only profiles that are actually set are shown.
+const socialLinks = [
+  { label: "Facebook", href: SOCIAL_LINKS.facebook, icon: Facebook },
+  { label: "Instagram", href: SOCIAL_LINKS.instagram, icon: Instagram },
+  { label: "YouTube", href: SOCIAL_LINKS.youtube, icon: Youtube },
+].filter((item) => item.href);
 
-const getCategories = async () => {
-  try {
-    return await prisma.category.findMany({
-      where: {
-        products: {
-          some: {
-            isActive: true,
-          },
-        },
-      },
+// Cached: the footer is on every page, so it must not query the database on
+// every request. Refreshed when categories or products change.
+const loadFooterCategories = unstable_cache(
+  async () =>
+    prisma.category.findMany({
+      where: { products: { some: { isActive: true } } },
       select: {
         id: true,
         name: true,
         slug: true,
-        _count: {
-          select: {
-            products: true,
-          },
-        },
+        _count: { select: { products: { where: { isActive: true } } } },
       },
-      orderBy: {
-        name: "asc",
-      },
+      orderBy: { name: "asc" },
       take: 8,
-    });
+    }),
+  ["footer-categories"],
+  { revalidate: 300, tags: ["categories", "products"] }
+);
+
+const getCategories = async () => {
+  try {
+    return await loadFooterCategories();
   } catch (error) {
     console.error("Footer category fetch error:", error);
     return [];
   }
-};
-
-const getCategoryIcon = (name = "") => {
-  const value = name.toLowerCase();
-
-  if (value.includes("mobile") || value.includes("phone")) return Smartphone;
-  if (value.includes("laptop") || value.includes("computer")) return Laptop;
-  if (value.includes("watch")) return Watch;
-  if (
-    value.includes("headphone") ||
-    value.includes("earphone") ||
-    value.includes("accessor")
-  )
-    return Headphones;
-
-  return ShoppingBag;
 };
 
 const Footer = async () => {
@@ -90,59 +75,56 @@ const Footer = async () => {
   const categories = await getCategories();
 
   const shopLinks = [
-    { label: "All Products", href: "/allproducts", icon: PackageCheck },
+    { label: "All products", href: "/allproducts" },
     ...categories.map((category) => ({
       label: category.name,
       href: `/category/${category.slug}`,
-      icon: getCategoryIcon(category.name),
       count: category._count.products,
     })),
-    { label: "New Arrivals", href: "/allproducts?sort=newest", icon: PackageCheck },
-    { label: "Best Deals", href: "/allproducts?sort=deals", icon: WalletCards },
+    { label: "New arrivals", href: "/allproducts?sort=newest" },
+    { label: "Best deals", href: "/allproducts?sort=deals" },
   ];
 
   const customerLinks = [
-    { label: "Contact Us", href: "/contact" },
+    { label: "Contact us", href: "/contact" },
     { label: "FAQ", href: "/faq" },
-    { label: "Track Order", href: "/track-order" },
-    { label: "Shipping Policy", href: "/shipping-policy" },
-    { label: "Return Policy", href: "/return-policy" },
-    { label: "Privacy Policy", href: "/privacy-policy" },
-    { label: "Terms & Conditions", href: "/terms-and-conditions" },
-    { label: "EMI Policy", href: "/emi-policy" },
+    { label: "Track order", href: "/track-order" },
+    { label: "Shipping policy", href: "/shipping-policy" },
+    { label: "Return policy", href: "/return-policy" },
+    { label: "Privacy policy", href: "/privacy-policy" },
+    { label: "Terms and conditions", href: "/terms-and-conditions" },
+    { label: "EMI policy", href: "/emi-policy" },
   ];
 
   const companyLinks = [
-    { label: "About Us", href: "/about-us" },
-    { label: "Blog", href: "/blog" },
-    { label: "Loan Policy", href: "/loan-policy" },
-    { label: "Apply for EMI", href: "/loans/apply" },
-    { label: "My Orders", href: "/orders" },
-    { label: "My Account", href: "/account" },
+    { label: "About us", href: "/about" },
+    { label: "Buy with EMI", href: "/emi-policy" },
+    { label: "My orders", href: "/orders" },
+    { label: "My account", href: "/profile" },
   ];
 
   const trustItems = [
-    { title: "Secure Checkout", subtitle: "Safe payment", icon: ShieldCheck },
-    { title: "Cash on Delivery", subtitle: "Selected areas", icon: BadgeCheck },
-    { title: "Nationwide Delivery", subtitle: "Across Bangladesh", icon: Truck },
-    { title: "Easy Return", subtitle: "Simple return policy", icon: RotateCcw },
-    { title: "EMI Available", subtitle: "Buy now, pay later", icon: CreditCard },
+    { title: "Secure checkout", subtitle: "Safe payment", icon: ShieldCheck },
+    { title: "Cash on delivery", subtitle: "Selected areas", icon: BadgeCheck },
+    { title: "Nationwide delivery", subtitle: "Across Bangladesh", icon: Truck },
+    { title: "Easy return", subtitle: "Simple return policy", icon: RotateCcw },
+    { title: "EMI available", subtitle: "Buy now, pay later", icon: CreditCard },
   ];
 
   const organizationJsonLd = {
     "@context": "https://schema.org",
     "@type": "OnlineStore",
-    "@id": `${siteUrl}#organization`,
+    "@id": ORGANIZATION_ID,
     name: siteName,
     url: siteUrl,
     logo: `${siteUrl}/logo.png`,
     image: `${siteUrl}/og-default.png`,
     description:
       "D Chin Mart is an online shopping platform in Bangladesh for mobiles, laptops, electronics, accessories and EMI shopping.",
-    address: {
-      "@type": "PostalAddress",
-      addressCountry: "BD",
-    },
+    address: POSTAL_ADDRESS_JSONLD,
+    telephone: SUPPORT_PHONE,
+    email: supportEmail,
+    ...(SOCIAL_URLS.length > 0 && { sameAs: SOCIAL_URLS }),
     areaServed: {
       "@type": "Country",
       name: "Bangladesh",
@@ -151,7 +133,7 @@ const Footer = async () => {
       {
         "@type": "ContactPoint",
         contactType: "customer support",
-        telephone: "+8801700000000",
+        telephone: SUPPORT_PHONE,
         email: supportEmail,
         areaServed: "BD",
         availableLanguage: ["English", "Bengali"],
@@ -160,38 +142,28 @@ const Footer = async () => {
   };
 
   return (
-    <footer className="relative overflow-hidden bg-[#07111f] text-white">
+    <footer className="bg-[#0d1117] text-white">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(organizationJsonLd),
+          __html: toJsonLd(organizationJsonLd),
         }}
       />
 
-      <div className="absolute left-0 top-0 h-72 w-72 rounded-full bg-[#2ea7f2]/20 blur-3xl" />
-      <div className="absolute bottom-0 right-0 h-72 w-72 rounded-full bg-blue-500/10 blur-3xl" />
-
-      <section className="relative border-b border-white/10 bg-white/[0.03]">
-        <div className="mx-auto grid max-w-7xl grid-cols-1 gap-3 px-4 py-6 sm:grid-cols-2 lg:grid-cols-5 lg:px-8">
+      <section className="border-b border-white/10">
+        <div className="no-scrollbar mx-auto flex max-w-7xl gap-4 overflow-x-auto px-4 py-5 lg:grid lg:grid-cols-5 lg:overflow-visible lg:px-8">
           {trustItems.map((item) => {
             const Icon = item.icon;
 
             return (
               <div
                 key={item.title}
-                className="group rounded-2xl border border-white/10 bg-white/[0.04] p-4 shadow-sm backdrop-blur transition hover:-translate-y-0.5 hover:border-[#2ea7f2]/50 hover:bg-[#2ea7f2]/10"
+                className="flex min-w-[13rem] shrink-0 items-center gap-3 lg:min-w-0"
               >
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2ea7f2]/15 text-[#2ea7f2]">
-                    <Icon className="h-5 w-5" />
-                  </div>
-
-                  <div>
-                    <p className="text-sm font-bold text-white">{item.title}</p>
-                    <p className="mt-0.5 text-xs text-slate-400">
-                      {item.subtitle}
-                    </p>
-                  </div>
+                <Icon className="size-4 shrink-0 text-white/50" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-sm text-white">{item.title}</p>
+                  <p className="text-xs text-white/50">{item.subtitle}</p>
                 </div>
               </div>
             );
@@ -199,100 +171,89 @@ const Footer = async () => {
         </div>
       </section>
 
-      <section className="relative mx-auto max-w-7xl px-4 py-14 lg:px-8">
-        <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
-          <div className="lg:col-span-4">
+      <section className="mx-auto max-w-7xl px-4 py-12 lg:px-8">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-12">
+          <div className="col-span-2 lg:col-span-4">
             <Link
               href="/"
               aria-label={`${siteName} home`}
-              className="inline-flex text-3xl font-black tracking-tight text-white"
+              className="inline-flex text-xl font-medium text-white"
             >
               {siteName}
             </Link>
 
-            <p className="mt-2 text-sm font-semibold text-[#2ea7f2]">
-              Online Shopping & EMI Marketplace in Bangladesh
+            <p className="mt-1 text-sm text-white/60">
+              Online shopping and EMI marketplace in Bangladesh
             </p>
 
             <h2 className="sr-only">Online Shopping in Bangladesh</h2>
 
-            <p className="mt-5 max-w-md text-sm leading-7 text-slate-300">
+            <p className="mt-5 max-w-md text-sm leading-relaxed text-white/60">
               D Chin Mart is a trusted online shopping platform in Bangladesh
               for mobiles, laptops, electronics, accessories and EMI shopping.
               Shop quality products with secure checkout, cash on delivery and
               nationwide delivery.
             </p>
 
-            <div className="mt-6 rounded-3xl border border-[#2ea7f2]/20 bg-[#2ea7f2]/10 p-5">
-              <p className="text-sm font-bold text-white">Need help?</p>
+            {/* The contact block is the one place in the footer that matters:
+                a real address, a real number, a real person to call. */}
+            <div className="mt-6 rounded-xl border border-white/10 p-5">
+              <p className="text-sm text-white">Need help</p>
 
-              <p className="mt-1 text-sm text-slate-300">
-                Contact our support team before placing an order.
+              <p className="mt-1 text-sm text-white/60">
+                Contact our support team before placing an order
               </p>
 
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
                 <a
                   href={whatsappHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-green-500 px-4 py-3 text-sm font-bold text-white transition hover:bg-green-600"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-white/15 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10"
                 >
-                  <MessageCircle className="h-4 w-4" />
+                  <MessageCircle className="size-4 text-white/60" />
                   WhatsApp
                 </a>
 
                 <a
                   href={phoneHref}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/10 px-4 py-3 text-sm font-bold text-white transition hover:border-[#2ea7f2]/60 hover:text-[#2ea7f2]"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-white/15 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10"
                 >
-                  <Phone className="h-4 w-4" />
-                  Call Now
+                  <Phone className="size-4 text-white/60" />
+                  Call now
                 </a>
               </div>
             </div>
 
-            <div className="mt-6 space-y-4 text-sm text-slate-300">
+            <div className="mt-6 space-y-3 text-sm text-white/60">
               <div className="flex items-start gap-3">
-                <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[#2ea7f2]" />
-                <span>Bangladesh</span>
+                <MapPin className="mt-0.5 size-4 shrink-0 text-white/40" />
+                <span>{BUSINESS_ADDRESS_LINE}</span>
               </div>
 
               <div className="flex items-center gap-3">
-                <Phone className="h-5 w-5 shrink-0 text-[#2ea7f2]" />
-                <a href={phoneHref} className="transition hover:text-[#2ea7f2]">
+                <Phone className="size-4 shrink-0 text-white/40" />
+                <a
+                  href={phoneHref}
+                  className="tabular-nums transition-colors hover:text-white"
+                >
                   {phoneNumber}
                 </a>
               </div>
 
               <div className="flex items-center gap-3">
-                <Mail className="h-5 w-5 shrink-0 text-[#2ea7f2]" />
+                <Mail className="size-4 shrink-0 text-white/40" />
                 <a
                   href={`mailto:${supportEmail}`}
-                  className="transition hover:text-[#2ea7f2]"
+                  className="transition-colors hover:text-white"
                 >
                   {supportEmail}
                 </a>
               </div>
             </div>
 
-            <div className="mt-7 flex items-center gap-3">
-              {[
-                {
-                  label: "Facebook",
-                  href: "https://facebook.com",
-                  icon: Facebook,
-                },
-                {
-                  label: "Instagram",
-                  href: "https://instagram.com",
-                  icon: Instagram,
-                },
-                {
-                  label: "YouTube",
-                  href: "https://youtube.com",
-                  icon: Youtube,
-                },
-              ].map((item) => {
+            <div className="mt-6 flex items-center gap-2">
+              {socialLinks.map((item) => {
                 const Icon = item.icon;
 
                 return (
@@ -302,60 +263,48 @@ const Footer = async () => {
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`${siteName} ${item.label}`}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-300 transition hover:border-[#2ea7f2] hover:bg-[#2ea7f2]/10 hover:text-[#2ea7f2]"
+                    className="flex size-9 items-center justify-center rounded-full border border-white/10 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
                   >
-                    <Icon className="h-5 w-5" />
+                    <Icon className="size-4" />
                   </a>
                 );
               })}
             </div>
           </div>
 
-          <div className="lg:col-span-3">
-            <h3 className="text-base font-extrabold text-white">
-              Shop Categories
-            </h3>
+          <div className="col-span-2 lg:col-span-3">
+            <h3 className="text-sm font-medium text-white">Shop categories</h3>
 
-            <div className="mt-5 grid grid-cols-1 gap-3">
-              {shopLinks.map((link) => {
-                const Icon = link.icon;
-
-                return (
+            <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2.5 lg:grid-cols-1">
+              {shopLinks.map((link) => (
+                <li key={link.href}>
                   <Link
-                    key={link.href}
                     href={link.href}
-                    className="group flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-3 text-sm text-slate-300 transition hover:border-[#2ea7f2]/50 hover:bg-[#2ea7f2]/10 hover:text-white"
+                    className="flex items-baseline gap-2 text-sm text-white/60 transition-colors hover:text-white"
                   >
-                    <Icon className="h-4 w-4 shrink-0 text-[#2ea7f2]" />
-
-                    <span className="flex-1">{link.label}</span>
+                    <span className="flex-1 truncate">{link.label}</span>
 
                     {typeof link.count === "number" && (
-                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                      <span className="shrink-0 text-xs tabular-nums text-white/40">
                         {link.count}
                       </span>
                     )}
-
-                    <ChevronRight className="h-4 w-4 text-slate-500 transition group-hover:translate-x-1 group-hover:text-[#2ea7f2]" />
                   </Link>
-                );
-              })}
-            </div>
+                </li>
+              ))}
+            </ul>
           </div>
 
           <div className="lg:col-span-2">
-            <h3 className="text-base font-extrabold text-white">
-              Customer Service
-            </h3>
+            <h3 className="text-sm font-medium text-white">Customer service</h3>
 
-            <ul className="mt-5 space-y-3">
+            <ul className="mt-4 space-y-2.5">
               {customerLinks.map((link) => (
                 <li key={link.href}>
                   <Link
                     href={link.href}
-                    className="group flex items-center text-sm text-slate-300 transition hover:text-[#2ea7f2]"
+                    className="text-sm text-white/60 transition-colors hover:text-white"
                   >
-                    <ChevronRight className="mr-2 h-4 w-4 text-[#2ea7f2] transition group-hover:translate-x-1" />
                     {link.label}
                   </Link>
                 </li>
@@ -364,42 +313,35 @@ const Footer = async () => {
           </div>
 
           <div className="lg:col-span-3">
-            <h3 className="text-base font-extrabold text-white">Company</h3>
+            <h3 className="text-sm font-medium text-white">Company</h3>
 
-            <ul className="mt-5 space-y-3">
+            <ul className="mt-4 space-y-2.5">
               {companyLinks.map((link) => (
                 <li key={link.href}>
                   <Link
                     href={link.href}
-                    className="group flex items-center text-sm text-slate-300 transition hover:text-[#2ea7f2]"
+                    className="text-sm text-white/60 transition-colors hover:text-white"
                   >
-                    <ChevronRight className="mr-2 h-4 w-4 text-[#2ea7f2] transition group-hover:translate-x-1" />
                     {link.label}
                   </Link>
                 </li>
               ))}
             </ul>
 
-            <div className="mt-7 rounded-3xl border border-white/10 bg-white/[0.04] p-5">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2ea7f2]/15 text-[#2ea7f2]">
-                  <CreditCard className="h-5 w-5" />
-                </div>
-
-                <div>
-                  <h4 className="font-bold text-white">Buy Now, Pay Later</h4>
-                  <p className="text-xs text-slate-400">EMI available</p>
-                </div>
+            <div className="mt-8 hidden rounded-xl border border-white/10 p-5 sm:block">
+              <div className="flex items-center gap-2">
+                <CreditCard className="size-4 shrink-0 text-white/50" aria-hidden="true" />
+                <h4 className="text-sm text-white">Buy now, pay later</h4>
               </div>
 
-              <p className="mt-4 text-sm leading-6 text-slate-300">
-                Eligible products can be purchased with EMI or installment
+              <p className="mt-2 text-sm leading-relaxed text-white/60">
+                Eligible products can be purchased with EMI or instalment
                 facilities from D Chin Mart.
               </p>
 
               <Link
                 href="/allproducts"
-                className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-[#2ea7f2] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#1b92dc]"
+                className="mt-4 inline-flex h-10 w-full items-center justify-center rounded-md border border-white/15 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10"
               >
                 Apply for EMI
               </Link>
@@ -408,48 +350,48 @@ const Footer = async () => {
         </div>
       </section>
 
-     <section className="relative border-t border-white/10 bg-black/20">
-  <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-6 text-sm text-slate-400 lg:flex-row lg:items-center lg:justify-between lg:px-8">
-    <p>
-      © {year} {siteName}. All rights reserved.
-    </p>
+      <section className="border-t border-white/10">
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-6 text-sm text-white/50 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+          <p className="tabular-nums">
+            © {year} {siteName}
+          </p>
 
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-      <Link
-        href="/privacy-policy"
-        className="transition hover:text-[#2ea7f2]"
-      >
-        Privacy Policy
-      </Link>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Link
+              href="/privacy-policy"
+              className="transition-colors hover:text-white"
+            >
+              Privacy policy
+            </Link>
 
-      <Link
-        href="/terms-and-conditions"
-        className="transition hover:text-[#2ea7f2]"
-      >
-        Terms & Conditions
-      </Link>
+            <Link
+              href="/terms-and-conditions"
+              className="transition-colors hover:text-white"
+            >
+              Terms and conditions
+            </Link>
 
-      <Link
-        href="/return-policy"
-        className="transition hover:text-[#2ea7f2]"
-      >
-        Return Policy
-      </Link>
-    </div>
+            <Link
+              href="/return-policy"
+              className="transition-colors hover:text-white"
+            >
+              Return policy
+            </Link>
+          </div>
 
-    <div className="text-slate-400">
-      Developed by{" "}
-      <a
-        href="https://www.facebook.com/jahirulislam.emon.18"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="font-medium text-[#2ea7f2] hover:underline"
-      >
-        jahirul Islam Emon
-      </a>
-    </div>
-  </div>
-</section>
+          <p>
+            Developed by{" "}
+            <a
+              href="https://www.facebook.com/jahirulislam.emon.18"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-white/70 transition-colors hover:text-white"
+            >
+              Jahirul Islam Emon
+            </a>
+          </p>
+        </div>
+      </section>
     </footer>
   );
 };

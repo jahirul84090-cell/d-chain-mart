@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import Image from "next/image";
+import { slugify, slugError } from "@/lib/slug";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Form,
   FormControl,
@@ -21,8 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { ArrowLeft, Image as ImageIcon } from "lucide-react";
+import { ImagePlus, Loader2, X } from "lucide-react";
 import { toast } from "react-toastify";
 import { useForm, Controller } from "react-hook-form";
 
@@ -31,18 +31,44 @@ import dynamic from "next/dynamic";
 import "react-quill-new/dist/quill.snow.css";
 import ImageViewer from "../Media/ImageViewer";
 import { Textarea } from "@/components/ui/textarea";
+import AdminPageHeader from "@/components/Admin/Dashboard/AdminPageHeader";
 
 // Use dynamic import to prevent server-side rendering
 const ReactQuill = dynamic(() => import("react-quill-new"), {
   ssr: false,
 });
 
+import ProductExtraFields from "./ProductExtraFields";
+
+/* ── One part of the form ────────────────────────────────────── */
+function Section({ title, hint, children }) {
+  return (
+    <section className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900">
+      <div className="border-b border-gray-100 dark:border-gray-800 px-5 py-4">
+        <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">{title}</h2>
+        {hint && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{hint}</p>}
+      </div>
+      <div className="space-y-4 p-5">{children}</div>
+    </section>
+  );
+}
+
+// Only a few fields are genuinely optional, so those are the ones marked.
+function Optional() {
+  return <span className="ml-2 text-xs font-normal text-gray-500 dark:text-gray-400">optional</span>;
+}
+
 export default function AddProduct() {
   const [categories, setCategories] = useState([]);
   const [creating, setCreating] = useState(false);
+  // react-hook-form reports the form as edited before anything is typed,
+  // because the rich-text editor writes an empty paragraph when it mounts.
+  // A real input event cannot happen without the user, so that is the signal.
+  const [edited, setEdited] = useState(false);
   const [mainImageViewerOpen, setMainImageViewerOpen] = useState(false);
   const [imagesViewerOpen, setImagesViewerOpen] = useState(false);
   const router = useRouter();
+  const slugEdited = useRef(false);
 
   const form = useForm({
     defaultValues: {
@@ -64,6 +90,12 @@ export default function AddProduct() {
       categoryId: "",
       mainImage: "",
       images: [],
+      buyingPrice: "",
+      brand: "",
+      sku: "",
+      gtin: "",
+      metaTitle: "",
+      metaDescription: "",
     },
   });
 
@@ -81,12 +113,12 @@ export default function AddProduct() {
     async function fetchCategories() {
       try {
         const response = await fetch("/api/admin/categories");
-        if (!response.ok) throw new Error("Failed to fetch categories");
+        if (!response.ok) throw new Error("Could not load the categories");
         const { categories } = await response.json();
         setCategories(categories);
       } catch (error) {
         console.error("Error fetching categories:", error);
-        toast.error("Failed to fetch categories");
+        toast.error(error.message);
       }
     }
     fetchCategories();
@@ -119,22 +151,22 @@ export default function AddProduct() {
         body: JSON.stringify(data),
       });
       if (response.ok) {
-        toast.success("Product created successfully");
+        toast.success("Product created");
         router.push("/dashboard/product/manage");
       } else {
         const { error } = await response.json();
-        throw new Error(error || "Failed to create product");
+        throw new Error(error || "Could not create the product");
       }
     } catch (error) {
       console.error("Error creating product:", error);
-      toast.error(error.message || "Failed to create product");
+      toast.error(error.message || "Could not create the product");
     } finally {
       setCreating(false);
     }
   }
 
   function handleSelectMainImage(url) {
-    form.setValue("mainImage", url);
+    form.setValue("mainImage", url, { shouldValidate: true });
     setMainImageViewerOpen(false);
   }
 
@@ -143,254 +175,280 @@ export default function AddProduct() {
     setImagesViewerOpen(false);
   }
 
+  const discount = form.watch("discount");
+  const price = parseFloat(form.watch("price"));
+  const buyingPrice = parseFloat(form.watch("buyingPrice"));
+  // Shown while typing, so the margin is visible before the product is saved.
+  const margin =
+    buyingPrice > 0 && price > 0 ? ((price - buyingPrice) / buyingPrice) * 100 : null;
+
   return (
-    <div className="container mx-auto p-6 max-w-4xl">
-      <Card className="shadow-lg">
-        <CardHeader className="bg-gray-50 border-b">
-          <div className="flex justify-between items-center">
-            <CardTitle className="text-2xl font-semibold text-gray-800">
-              Add Product
-            </CardTitle>
-            <Button
-              variant="outline"
-              onClick={() => router.push("/dashboard/product/manage")}
-              className="border-gray-300"
-            >
-              <ArrowLeft className="h-4 w-4 mr-2" /> Back
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="p-6">
-          <Form {...form}>
-            <form
-              onSubmit={form.handleSubmit(handleCreate)}
-              className="space-y-6"
-            >
-              <FormField
-                control={form.control}
-                name="name"
-                rules={{ required: "Name is required" }}
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Name</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        placeholder="Product name"
-                        className="border-gray-300"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="slug"
-                rules={{ required: "Slug is required" }}
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Slug</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        placeholder="product-slug"
-                        className="border-gray-300"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="shortdescription"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Short Description</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        {...field}
-                        placeholder="A brief summary of the product (max 200 characters)"
-                        rows={3}
-                        maxLength={200}
-                        className="border-gray-300"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Description</FormLabel>
-                    <FormControl>
-                      <Controller
-                        name="description"
-                        control={form.control}
-                        render={({ field: { onChange, value } }) => (
+    <div className="space-y-6 p-4 sm:p-6">
+      <AdminPageHeader
+        title="Add product"
+        description="Put a new product in the catalogue"
+      />
+
+      <Form {...form}>
+        <form
+          onSubmit={form.handleSubmit(handleCreate)}
+          onInput={() => setEdited(true)}
+          className="space-y-6"
+        >
+          <Section title="Basics">
+            <FormField
+              control={form.control}
+              name="name"
+              rules={{ required: "Give the product a name" }}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Name</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      onChange={(e) => {
+                        field.onChange(e);
+                        // Keep the slug in sync until the admin edits it.
+                        if (!slugEdited.current) {
+                          form.setValue("slug", slugify(e.target.value), {
+                            shouldValidate: form.formState.isSubmitted,
+                          });
+                        }
+                      }}
+                      placeholder="Samsung Galaxy A55 5G"
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="slug"
+              rules={{
+                required: "The product needs a link",
+                validate: (value) => slugError(value) || true,
+              }}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Link</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      onChange={(e) => {
+                        slugEdited.current = true;
+                        field.onChange(e);
+                      }}
+                      onBlur={(e) => {
+                        field.onChange(slugify(e.target.value));
+                        field.onBlur();
+                      }}
+                      placeholder="samsung-galaxy-a55-5g"
+                    />
+                  </FormControl>
+                  {/* The one line of this form that shows the customer's view. */}
+                  <p className="font-mono text-xs text-gray-500 dark:text-gray-400">
+                    dchinmart.com/{field.value || "product-link"}
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="shortdescription"
+              rules={{ required: "Write a short description, it is used in Google results too" }}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Short description</FormLabel>
+                  <FormControl>
+                    <Textarea
+                      {...field}
+                      placeholder="One or two lines, shown in listings and in Google results"
+                      rows={2}
+                      maxLength={200}
+                    />
+                  </FormControl>
+                  <p className="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                    {(field.value || "").length}/200
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="description"
+              render={() => (
+                <FormItem>
+                  <FormLabel className="flex items-baseline">
+                    Full description
+                    <Optional />
+                  </FormLabel>
+                  <FormControl>
+                    <Controller
+                      name="description"
+                      control={form.control}
+                      render={({ field: { onChange, value } }) => (
+                        <div className="overflow-hidden rounded-md border border-input [&_.ql-container]:min-h-[180px] [&_.ql-container]:border-0 [&_.ql-toolbar]:border-0 [&_.ql-toolbar]:border-b [&_.ql-toolbar]:border-gray-100 dark:border-gray-800">
                           <ReactQuill
                             theme="snow"
                             value={value}
-                            onChange={onChange}
+                            onChange={(html) => {
+                              // Quill fires once on mount with an empty
+                              // paragraph. Passing that through would mark
+                              // the form edited before anything was typed.
+                              if (!value && (html === "" || html === "<p><br></p>")) return;
+                              onChange(html);
+                            }}
                             modules={quillModules}
-                            placeholder="Product description"
+                            placeholder="Specifications, what is in the box, warranty"
                           />
-                        )}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                        </div>
+                      )}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </Section>
+
+          {/* The money. Kept on one row so the margin reads at a glance. */}
+          <Section
+            title="Price and stock"
+            hint="Set an old price to show a discount on the product page"
+          >
+            {/* items-start: the Discount cell has an extra helper line the
+                other three do not, and a grid's default align-items:stretch
+                would otherwise force every label to match its height, pushing
+                the Price / Old price / In stock boxes out of line with it. */}
+            <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <FormField
                 control={form.control}
                 name="price"
                 rules={{
-                  required: "Price is required",
-                  min: { value: 0, message: "Price must be non-negative" },
+                  required: "Set a price",
+                  min: { value: 0, message: "Price cannot be negative" },
                 }}
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Price</FormLabel>
+                    <FormLabel>Price ৳</FormLabel>
                     <FormControl>
                       <Input
                         {...field}
                         type="number"
                         step="0.01"
-                        placeholder="0.00"
+                        placeholder="0"
                         onChange={(e) => {
                           field.onChange(e);
                           form.trigger("oldPrice");
                         }}
-                        className="border-gray-300"
+                        className="tabular-nums"
                       />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+
               <FormField
                 control={form.control}
                 name="oldPrice"
                 rules={{
-                  min: {
-                    value: 0,
-                    message: "Old price must be non-negative",
-                  },
+                  min: { value: 0, message: "Old price cannot be negative" },
                   validate: (value) =>
                     !value ||
                     parseFloat(value) >= parseFloat(form.getValues("price")) ||
-                    "Old price must be greater than or equal to current price",
+                    "The old price has to be higher than the price",
                 }}
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Old Price</FormLabel>
+                    <FormLabel className="flex items-baseline">
+                      Old price ৳
+                      <Optional />
+                    </FormLabel>
                     <FormControl>
                       <Input
                         {...field}
                         type="number"
                         step="0.01"
-                        placeholder="0.00 (optional)"
-                        className="border-gray-300"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="discount"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Discount (%)</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        type="number"
                         placeholder="0"
-                        className="border-gray-300"
-                        readOnly
+                        className="tabular-nums"
                       />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+
+              {/* Worked out from the two prices, so it is shown rather than
+                  offered as a field that looks editable but is not. */}
+              <FormItem>
+                <FormLabel>Discount</FormLabel>
+                <div className="flex h-9 items-center rounded-md border border-dashed border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 px-3 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+                  {discount > 0 ? `${discount}% off` : "—"}
+                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Worked out for you</p>
+              </FormItem>
+
               <FormField
                 control={form.control}
                 name="stockAmount"
                 rules={{
-                  required: "Stock amount is required",
-                  min: { value: 0, message: "Stock must be non-negative" },
+                  required: "Set how many are in stock",
+                  min: { value: 0, message: "Stock cannot be negative" },
                 }}
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Stock Amount</FormLabel>
+                    <FormLabel>In stock</FormLabel>
                     <FormControl>
                       <Input
                         {...field}
                         type="number"
                         placeholder="0"
-                        className="border-gray-300"
+                        className="tabular-nums"
                       />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-              <FormField
-                control={form.control}
-                name="availableSizes"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Available Sizes (comma-separated)</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        placeholder="S,M,L,XL (optional)"
-                        className="border-gray-300"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="availableColors"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Available Colors (comma-separated)</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        placeholder="Red,Blue,Green (optional)"
-                        className="border-gray-300"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+            </div>
+
+            {margin !== null && (
+              <p className="text-sm tabular-nums text-gray-500 dark:text-gray-400">
+                Margin on your cost:{" "}
+                <span
+                  className={`font-medium ${
+                    margin >= 20
+                      ? "text-emerald-600"
+                      : margin >= 10
+                      ? "text-amber-700"
+                      : "text-red-600"
+                  }`}
+                >
+                  {margin.toFixed(1)}%
+                </span>
+              </p>
+            )}
+          </Section>
+
+          <Section title="Category and variants">
+            <div className="grid gap-4 sm:grid-cols-3">
               <FormField
                 control={form.control}
                 name="categoryId"
-                rules={{ required: "Category is required" }}
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Category</FormLabel>
                     <FormControl>
-                      <Select
-                        onValueChange={field.onChange}
-                        value={field.value}
-                      >
-                        <SelectTrigger className="border-gray-300">
-                          <SelectValue placeholder="Select a category" />
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Choose a category" />
                         </SelectTrigger>
                         <SelectContent>
                           {categories.map((category) => (
@@ -405,183 +463,198 @@ export default function AddProduct() {
                   </FormItem>
                 )}
               />
+
+              <FormField
+                control={form.control}
+                name="availableSizes"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="flex items-baseline">
+                      Sizes
+                      <Optional />
+                    </FormLabel>
+                    <FormControl>
+                      <Input {...field} placeholder="S, M, L, XL" />
+                    </FormControl>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Separate with commas</p>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="availableColors"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="flex items-baseline">
+                      Colours
+                      <Optional />
+                    </FormLabel>
+                    <FormControl>
+                      <Input {...field} placeholder="Black, Blue, Green" />
+                    </FormControl>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Separate with commas</p>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </Section>
+
+          <Section title="Photos" hint="The first one is what customers see in listings">
+            <div className="grid gap-5 sm:grid-cols-2">
               <FormField
                 control={form.control}
                 name="mainImage"
-                rules={{ required: "Main image is required" }}
+                rules={{ required: "Choose the main photo" }}
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Main Image</FormLabel>
-                    <FormControl>
-                      <div className="flex items-center space-x-2">
-                        <Input
-                          {...field}
-                          placeholder="Select main image"
-                          className="border-gray-300"
-                          readOnly
+                    <FormLabel>Main photo</FormLabel>
+                    {/* A product is not round, so it is previewed as the
+                        rectangle it will appear in. */}
+                    {field.value ? (
+                      <div className="relative size-32 overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60">
+                        <Image
+                          src={field.value}
+                          alt="The main product photo"
+                          fill
+                          sizes="128px"
+                          className="object-contain p-2"
                         />
-                        <Button
+                        <button
                           type="button"
-                          variant="outline"
-                          onClick={() => setMainImageViewerOpen(true)}
+                          onClick={() => form.setValue("mainImage", "")}
+                          aria-label="Remove the main photo"
+                          className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-sm bg-gray-900/70 text-white transition-colors hover:bg-gray-900"
                         >
-                          Choose Image
-                        </Button>
+                          <X className="size-3" aria-hidden="true" />
+                        </button>
                       </div>
-                    </FormControl>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setMainImageViewerOpen(true)}
+                        className="flex size-32 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 transition-colors hover:border-gray-400 hover:dark:border-gray-500 hover:text-gray-900 hover:dark:text-gray-100"
+                      >
+                        <ImagePlus className="size-5" aria-hidden="true" />
+                        <span className="text-xs">Choose a photo</span>
+                      </button>
+                    )}
                     {field.value && (
-                      <div className="mt-2">
-                        <Avatar className="h-16 w-16">
-                          <AvatarImage
-                            src={field.value}
-                            alt="Main product image"
-                          />
-                          <AvatarFallback>PI</AvatarFallback>
-                        </Avatar>
-                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        // w-fit: FormItem is a grid, which would otherwise
+                        // stretch this to the full column width.
+                        className="w-fit"
+                        onClick={() => setMainImageViewerOpen(true)}
+                      >
+                        Change
+                      </Button>
                     )}
                     <FormMessage />
                   </FormItem>
                 )}
               />
+
               <FormField
                 control={form.control}
                 name="images"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Additional Images (up to 10)</FormLabel>
-                    <FormControl>
-                      <div className="flex items-center space-x-2">
-                        <Input
-                          value={
-                            field.value.length
-                              ? `${field.value.length} image(s) selected`
-                              : ""
-                          }
-                          placeholder="Select additional images"
-                          className="border-gray-300"
-                          readOnly
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setImagesViewerOpen(true)}
+                    <FormLabel className="flex items-baseline">
+                      More photos
+                      <span className="ml-2 text-xs font-normal tabular-nums text-gray-500 dark:text-gray-400">
+                        {field.value.length}/10
+                      </span>
+                    </FormLabel>
+                    <div className="flex flex-wrap gap-2">
+                      {field.value.map((url, index) => (
+                        <div
+                          key={url}
+                          className="relative size-16 overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60"
                         >
-                          Choose Images
-                        </Button>
-                      </div>
-                    </FormControl>
-                    {field.value.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {field.value.map((url, index) => (
-                          <Avatar key={index} className="h-12 w-12">
-                            <AvatarImage
-                              src={url}
-                              alt={`Additional image ${index + 1}`}
-                            />
-                            <AvatarFallback>AI</AvatarFallback>
-                          </Avatar>
-                        ))}
-                      </div>
-                    )}
+                          <Image
+                            src={url}
+                            alt={`Photo ${index + 1}`}
+                            fill
+                            sizes="64px"
+                            className="object-contain p-1"
+                          />
+                        </div>
+                      ))}
+                      {field.value.length < 10 && (
+                        <button
+                          type="button"
+                          onClick={() => setImagesViewerOpen(true)}
+                          aria-label="Choose more photos"
+                          className="flex size-16 items-center justify-center rounded-md border border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 transition-colors hover:border-gray-400 hover:dark:border-gray-500 hover:text-gray-900 hover:dark:text-gray-100"
+                        >
+                          <ImagePlus className="size-5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-              <div className="flex space-x-4 space-y-3 flex-col md:flex-row">
+            </div>
+          </Section>
+
+          <Section title="Where it shows" hint="Turn off Live to keep it hidden from the shop">
+            <div className="flex flex-wrap gap-x-8 gap-y-4">
+              {[
+                ["isActive", "Live"],
+                ["isFeatured", "Featured"],
+                ["isPopular", "Popular"],
+                ["isNewArrival", "New arrival"],
+                ["isSlider", "On the slider"],
+              ].map(([name, label]) => (
                 <FormField
+                  key={name}
                   control={form.control}
-                  name="isFeatured"
+                  name={name}
                   render={({ field }) => (
-                    <FormItem className="flex items-center space-x-2">
+                    <FormItem className="flex items-center gap-2 space-y-0">
                       <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
+                        <Switch checked={field.value} onCheckedChange={field.onChange} />
                       </FormControl>
-                      <FormLabel>Featured</FormLabel>
+                      <FormLabel className="font-normal">{label}</FormLabel>
                     </FormItem>
                   )}
                 />
-                <FormField
-                  control={form.control}
-                  name="isPopular"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center space-x-2">
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormLabel>Popular</FormLabel>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="isNewArrival"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center space-x-2">
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormLabel>New Arrival</FormLabel>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="isSlider"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center space-x-2">
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormLabel>Slider</FormLabel>
-                    </FormItem>
-                  )}
-                />
-                {/* New isActive Switch */}
-                <FormField
-                  control={form.control}
-                  name="isActive"
-                  render={({ field }) => (
-                    <FormItem className="flex items-center space-x-2">
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormLabel>Active</FormLabel>
-                    </FormItem>
-                  )}
-                />
-              </div>
-              <div className="flex justify-end space-x-2">
-                <Button
-                  variant="outline"
-                  onClick={() => router.push("/dashboard/product/manage")}
-                  disabled={creating}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={creating} className="">
-                  {creating ? "Creating..." : "Create"}
-                </Button>
-              </div>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
+              ))}
+            </div>
+          </Section>
+
+          <ProductExtraFields register={form.register} watch={form.watch} />
+
+          {/* Save from anywhere in the form, not only at the end of it.
+              Sticky rather than fixed, so it spans the content area on its
+              own and keeps working when the sidebar is collapsed. */}
+          <div className="sticky bottom-0 -mx-4 border-t border-gray-200 dark:border-gray-700 bg-white/95 dark:bg-gray-900/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+            <div className="flex items-center justify-end gap-3">
+              {edited && !creating && (
+                <span className="mr-auto text-sm text-gray-500 dark:text-gray-400">Not saved yet</span>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => router.push("/dashboard/product/manage")}
+                disabled={creating}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating} className="gap-2">
+                {creating && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                {creating ? "Creating" : "Create product"}
+              </Button>
+            </div>
+          </div>
+        </form>
+      </Form>
 
       {mainImageViewerOpen && (
         <ImageViewer

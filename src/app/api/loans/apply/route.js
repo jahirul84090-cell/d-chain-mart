@@ -5,7 +5,7 @@
  * GET  /api/loans/apply  — List current user's own applications
  */
 
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getCurrentUser } from "@/lib/user";
 import { prisma } from "@/lib/prisma";
 import {
@@ -14,8 +14,22 @@ import {
   f2,
 } from "@/lib/loan-utils";
 import { sendLoanEmail } from "@/lib/loan-email";
+import {
+  MAX_OPEN_LOANS_PER_USER,
+  OPEN_LOAN_STATUSES,
+  getActiveLoanSettings,
+} from "@/lib/loan-plans";
+import { isOwnLoanDocumentUrl } from "@/lib/loan-documents";
+import { encryptField } from "@/lib/field-crypto";
+import { cleanText } from "@/lib/sanitize";
+import { limitRequest } from "@/lib/rate-limit";
+import { parseOptions } from "@/lib/product-options";
+import { toCustomerLoan } from "@/lib/loan-service";
 
-const ALLOWED_TENURES = [3, 6];
+const LOAN_STATUSES = [
+  "PENDING", "REVIEWING", "APPROVED", "REJECTED",
+  "DOWN_PAYMENT_PENDING", "ACTIVE", "COMPLETED", "CANCELLED",
+];
 const REQUIRED_DOC_TYPES = ["nid_front", "nid_back", "selfie", "nominee_photo"];
 
 const DOC_TYPE_MAP = {
@@ -25,338 +39,237 @@ const DOC_TYPE_MAP = {
   nominee_photo: "NOMINEE_PHOTO",
 };
 
-const PLAN_INTEREST_MAP = {
-  3: 10,
-  6: 20,
+const DOC_TITLES = {
+  nid_front: "NID front",
+  nid_back: "NID back",
+  selfie: "Selfie",
+  nominee_photo: "Nominee photo",
 };
+
+const bad = (error, status = 400) => NextResponse.json({ error }, { status });
 
 export async function POST(req) {
   try {
     const current = await getCurrentUser();
 
     if (!current) {
-      return NextResponse.json(
-        { error: "Unauthorized. Please sign in." },
-        { status: 401 }
-      );
+      return bad("Unauthorized. Please sign in.", 401);
     }
 
-    const body = await req.json();
+    const limited = limitRequest(req, "loan-apply", {
+      key: current.id,
+      limit: 5,
+      windowMs: 24 * 60 * 60 * 1000,
+      message: "You have submitted several applications today. Please try again tomorrow.",
+    });
+    if (limited) return limited;
 
-    const {
-      productId,
-      downPayment,
-      tenureMonths,
-      nidNumber,
-      monthlyIncome,
-      jobType,
-      customerNote,
-      applicantName,
-      applicantAddress,
-      nomineeName,
-      nomineeRelation,
-      nomineePhone,
-      nomineeAddress,
-      documents,
-    } = body;
+    const body = await req.json().catch(() => ({}));
+    const { productId, downPayment, tenureMonths, monthlyIncome, documents } = body;
+
+    // Free-text fields are trimmed and capped so nothing oversized is stored.
+    const nidNumber = String(body.nidNumber ?? "").trim();
+    const jobType = cleanText(body.jobType, 80);
+    const customerNote = cleanText(body.customerNote, 1000) || null;
+    const applicantName = cleanText(body.applicantName, 100);
+    const applicantAddress = cleanText(body.applicantAddress, 300);
+    const nomineeName = cleanText(body.nomineeName, 100);
+    const nomineeRelation = cleanText(body.nomineeRelation, 50);
+    const nomineePhone = String(body.nomineePhone ?? "").trim();
+    const nomineeAddress = cleanText(body.nomineeAddress, 300);
 
     const missing = [];
 
-    if (!productId) missing.push("productId");
-    if (!downPayment) missing.push("downPayment");
-    if (!tenureMonths) missing.push("tenureMonths");
-    if (!nidNumber) missing.push("nidNumber");
-    if (!monthlyIncome) missing.push("monthlyIncome");
-    if (!jobType) missing.push("jobType");
-    if (!applicantName) missing.push("applicantName");
-    if (!applicantAddress) missing.push("applicantAddress");
-    if (!nomineeName) missing.push("nomineeName");
-    if (!nomineeRelation) missing.push("nomineeRelation");
-    if (!nomineePhone) missing.push("nomineePhone");
-    if (!nomineeAddress) missing.push("nomineeAddress");
+    if (!productId) missing.push("product");
+    if (!downPayment) missing.push("down payment");
+    if (!tenureMonths) missing.push("plan length");
+    if (!nidNumber) missing.push("NID number");
+    if (!monthlyIncome) missing.push("monthly income");
+    if (!jobType) missing.push("occupation");
+    if (!applicantName) missing.push("your name");
+    if (!applicantAddress) missing.push("your address");
+    if (!nomineeName) missing.push("nominee name");
+    if (!nomineeRelation) missing.push("nominee relation");
+    if (!nomineePhone) missing.push("nominee phone");
+    if (!nomineeAddress) missing.push("nominee address");
 
     if (missing.length) {
-      return NextResponse.json(
-        { error: `Missing required fields: ${missing.join(", ")}.` },
-        { status: 400 }
-      );
+      return bad(`Missing required fields: ${missing.join(", ")}.`);
     }
 
+    const setting = await getActiveLoanSettings(prisma);
+    const allowedTenures = Object.keys(setting.planRates).map(Number);
     const tenure = Number(tenureMonths);
 
-    if (!ALLOWED_TENURES.includes(tenure)) {
-      return NextResponse.json(
-        {
-          error: `Invalid tenureMonths. Allowed: ${ALLOWED_TENURES.join(", ")}.`,
-        },
-        { status: 400 }
-      );
+    if (!allowedTenures.includes(tenure)) {
+      return bad(`Invalid plan length. Available: ${allowedTenures.join(", ")} months.`);
     }
 
-    if (!/^\d{10}$|^\d{17}$/.test(String(nidNumber).trim())) {
-      return NextResponse.json(
-        { error: "NID must be exactly 10 or 17 digits." },
-        { status: 400 }
-      );
+    if (!/^\d{10}$|^\d{17}$/.test(nidNumber)) {
+      return bad("NID must be exactly 10 or 17 digits.");
     }
 
     const income = Number(monthlyIncome);
 
-    if (!income || income <= 0) {
-      return NextResponse.json(
-        { error: "monthlyIncome must be positive." },
-        { status: 400 }
-      );
+    if (!Number.isFinite(income) || income <= 0 || income > 100000000) {
+      return bad("Monthly income must be a positive amount.");
     }
 
-    if (String(applicantName).trim().length < 3) {
-      return NextResponse.json(
-        { error: "Applicant name must be at least 3 characters." },
-        { status: 400 }
-      );
+    if (applicantName.length < 3) return bad("Applicant name must be at least 3 characters.");
+    if (applicantAddress.length < 10) return bad("Applicant address must be at least 10 characters.");
+    if (nomineeName.length < 3) return bad("Nominee name must be at least 3 characters.");
+    if (nomineeRelation.length < 2) return bad("Nominee relation is required.");
+    if (!/^01[3-9]\d{8}$/.test(nomineePhone)) {
+      return bad("Nominee phone must be a valid BD mobile number (01XXXXXXXXX).");
     }
-
-    if (String(applicantAddress).trim().length < 10) {
-      return NextResponse.json(
-        { error: "Applicant address must be at least 10 characters." },
-        { status: 400 }
-      );
-    }
-
-    if (String(nomineeName).trim().length < 3) {
-      return NextResponse.json(
-        { error: "Nominee name must be at least 3 characters." },
-        { status: 400 }
-      );
-    }
-
-    if (String(nomineeRelation).trim().length < 2) {
-      return NextResponse.json(
-        { error: "Nominee relation is required." },
-        { status: 400 }
-      );
-    }
-
-    if (!/^01[3-9]\d{8}$/.test(String(nomineePhone).trim())) {
-      return NextResponse.json(
-        {
-          error:
-            "Nominee phone must be a valid BD mobile number (01XXXXXXXXX).",
-        },
-        { status: 400 }
-      );
-    }
-
-    if (String(nomineeAddress).trim().length < 10) {
-      return NextResponse.json(
-        { error: "Nominee address must be at least 10 characters." },
-        { status: 400 }
-      );
-    }
+    if (nomineeAddress.length < 10) return bad("Nominee address must be at least 10 characters.");
 
     if (!Array.isArray(documents) || documents.length === 0) {
-      return NextResponse.json(
-        { error: `All documents required: ${REQUIRED_DOC_TYPES.join(", ")}.` },
-        { status: 400 }
-      );
+      return bad(`All documents required: ${REQUIRED_DOC_TYPES.join(", ")}.`);
+    }
+    if (documents.length > REQUIRED_DOC_TYPES.length) {
+      return bad("Please upload each document once.");
     }
 
-    const submittedTypes = documents.map((doc) =>
-      String(doc.type || "").toLowerCase()
-    );
-
-    const missingDocs = REQUIRED_DOC_TYPES.filter(
-      (type) => !submittedTypes.includes(type)
-    );
+    const submittedTypes = documents.map((doc) => String(doc?.type || "").toLowerCase());
+    const missingDocs = REQUIRED_DOC_TYPES.filter((type) => !submittedTypes.includes(type));
 
     if (missingDocs.length) {
-      return NextResponse.json(
-        { error: `Missing documents: ${missingDocs.join(", ")}.` },
-        { status: 400 }
-      );
+      return bad(`Missing documents: ${missingDocs.join(", ")}.`);
+    }
+    if (new Set(submittedTypes).size !== submittedTypes.length) {
+      return bad("Please upload each document once.");
     }
 
     for (const doc of documents) {
-      const type = String(doc.type || "").toLowerCase();
+      const type = String(doc?.type || "").toLowerCase();
 
       if (!REQUIRED_DOC_TYPES.includes(type)) {
-        return NextResponse.json(
-          { error: `Invalid document type: ${doc.type}.` },
-          { status: 400 }
-        );
+        return bad("Invalid document type.");
       }
 
-      if (!doc.url || !String(doc.url).startsWith("https://")) {
-        return NextResponse.json(
-          {
-            error: `Document "${doc.type}" has invalid URL. Please re-upload.`,
-          },
-          { status: 400 }
-        );
+      // Only files this customer uploaded through /api/loans/upload are accepted.
+      if (!isOwnLoanDocumentUrl(doc.url, current.id)) {
+        return bad(`The ${DOC_TITLES[type]} photo could not be verified. Please upload it again.`);
       }
     }
 
     const product = await prisma.product.findFirst({
-      where: {
-        id: productId,
-        isActive: true,
-      },
+      where: { id: String(productId), isActive: true },
       select: {
         id: true,
         name: true,
         price: true,
         stockAmount: true,
+        availableSizes: true,
+        availableColors: true,
       },
     });
 
     if (!product) {
-      return NextResponse.json(
-        { error: "Product not found or inactive." },
-        { status: 404 }
-      );
+      return bad("Product not found or inactive.", 404);
     }
 
     if (Number(product.stockAmount || 0) <= 0) {
-      return NextResponse.json(
-        { error: "This product is out of stock." },
-        { status: 400 }
-      );
+      return bad("This product is out of stock.");
     }
 
-    const setting = await prisma.loanSetting.findFirst({
-      where: { isActive: true },
-      orderBy: { createdAt: "desc" },
-    });
-
-    const cfg = {
-      firstEmiDelayDays: setting?.firstEmiDelayDays ?? 30,
-      gracePeriodDays: setting?.gracePeriodDays ?? 3,
-      lateFee: setting?.lateFee ?? 100,
-    };
+    // The chosen size/colour must be one the product actually offers.
+    const sizes = parseOptions(product.availableSizes);
+    const colors = parseOptions(product.availableColors);
+    const selectedSize = sizes.length ? String(body.selectedSize || "") : null;
+    const selectedColor = colors.length ? String(body.selectedColor || "") : null;
+    if (sizes.length && !sizes.includes(selectedSize)) return bad("Please select a size.");
+    if (colors.length && !colors.includes(selectedColor)) return bad("Please select a colour.");
 
     const dpErr = validateDownPayment(
       Number(downPayment),
-      Number(product.price)
+      Number(product.price),
+      setting.minDownPaymentPct
     );
 
     if (dpErr) {
-      return NextResponse.json({ error: dpErr }, { status: 400 });
+      return bad(dpErr);
     }
 
     const dp = f2(downPayment);
     const loanAmount = f2(Number(product.price) - dp);
 
     if (loanAmount <= 0) {
-      return NextResponse.json(
-        { error: "Loan amount must be greater than zero." },
-        { status: 400 }
-      );
+      return bad("Loan amount must be greater than zero.");
     }
 
-    const existing = await prisma.loanApplication.findFirst({
-      where: {
-        userId: current.id,
-        productId,
-        status: {
-          in: [
-            "PENDING",
-            "REVIEWING",
-            "APPROVED",
-            "DOWN_PAYMENT_PENDING",
-            "ACTIVE",
-          ],
-        },
-      },
+    const openLoans = await prisma.loanApplication.findMany({
+      where: { userId: current.id, status: { in: OPEN_LOAN_STATUSES } },
+      select: { productId: true },
     });
 
-    if (existing) {
-      return NextResponse.json(
-        { error: "You already have an active loan for this product." },
-        { status: 409 }
+    if (openLoans.some((loan) => loan.productId === product.id)) {
+      return bad("You already have an active loan for this product.", 409);
+    }
+    if (openLoans.length >= MAX_OPEN_LOANS_PER_USER) {
+      return bad(
+        `You can have up to ${MAX_OPEN_LOANS_PER_USER} EMI applications open at a time. Please complete or cancel one first.`,
+        409
       );
     }
 
-    const interestRate = PLAN_INTEREST_MAP[tenure];
-
-    const loanCalc = calcFlatProductPriceEmi(
-      Number(product.price),
-      dp,
-      interestRate,
-      tenure
-    );
-
-    const emi = loanCalc.monthlyEmi;
-    const totalPayable = loanCalc.totalPayable;
+    const interestRate = setting.planRates[tenure];
+    const loanCalc = calcFlatProductPriceEmi(Number(product.price), dp, interestRate, tenure);
 
     const loan = await prisma.loanApplication.create({
       data: {
         userId: current.id,
-        productId,
+        productId: product.id,
         productPrice: Number(product.price),
         downPayment: dp,
         downPaymentPaid: 0,
         loanAmount,
         interestRate,
         tenureMonths: tenure,
-        monthlyEmi: f2(emi),
-        totalPayable: f2(totalPayable),
-        firstEmiDelayDays: cfg.firstEmiDelayDays,
-        gracePeriodDays: cfg.gracePeriodDays,
-        lateFee: cfg.lateFee,
-        nidNumber: String(nidNumber).trim(),
+        monthlyEmi: loanCalc.monthlyEmi,
+        totalPayable: loanCalc.totalPayable,
+        firstEmiDelayDays: setting.firstEmiDelayDays,
+        gracePeriodDays: setting.gracePeriodDays,
+        lateFee: setting.lateFee,
+        selectedSize,
+        selectedColor,
+        // The national ID is stored encrypted; only the last 4 digits stay readable.
+        nidNumber: encryptField(nidNumber),
+        nidLast4: nidNumber.slice(-4),
         monthlyIncome: f2(income),
-        jobType: String(jobType).trim(),
-        customerNote: customerNote?.trim() || null,
-        applicantName: String(applicantName).trim(),
-        applicantAddress: String(applicantAddress).trim(),
-        nomineeName: String(nomineeName).trim(),
-        nomineeRelation: String(nomineeRelation).trim(),
-        nomineePhone: String(nomineePhone).trim(),
-        nomineeAddress: String(nomineeAddress).trim(),
+        jobType,
+        customerNote,
+        applicantName,
+        applicantAddress,
+        nomineeName,
+        nomineeRelation,
+        nomineePhone,
+        nomineeAddress,
         status: "PENDING",
 
         documents: {
           create: documents.map((doc) => {
             const type = String(doc.type).toLowerCase();
-
-            return {
-              type: DOC_TYPE_MAP[type] || "OTHER",
-              url: doc.url,
-              title:
-                doc.title ||
-                type.replace(/_/g, " ").replace(/\b\w/g, (c) =>
-                  c.toUpperCase()
-                ),
-            };
+            return { type: DOC_TYPE_MAP[type], url: doc.url, title: DOC_TITLES[type] };
           }),
         },
       },
       include: {
-        user: {
-    select: {
-      email: true,
-      name: true,
-    },
-  },
-        product: {
-          select: {
-            id: true,
-            name: true,
-            price: true,
-            mainImage: true,
-          },
-        },
-        documents: true,
+        user: { select: { email: true, name: true } },
+        product: { select: { id: true, name: true, price: true, mainImage: true } },
       },
     });
-try {
-  await sendLoanEmail({
-    type: "APPLICATION_SUBMITTED",
-    loan,
-  });
-} catch (emailError) {
-  console.error("[LOAN_APPLICATION_EMAIL_ERROR]", emailError);
-}
+
+    // Email after the response so the customer is not kept waiting on SMTP.
+    after(async () => {
+      try {
+        await sendLoanEmail({ type: "APPLICATION_SUBMITTED", loan });
+      } catch (emailError) {
+        console.error("[LOAN_APPLICATION_EMAIL_ERROR]", emailError);
+      }
+    });
+
     return NextResponse.json(
       {
         message: "Loan application submitted successfully.",
@@ -379,10 +292,7 @@ try {
   } catch (err) {
     console.error("[POST /api/loans/apply]", err);
 
-    return NextResponse.json(
-      { error: "Internal server error." },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Internal server error." }, { status: 500 });
   }
 }
 
@@ -395,7 +305,8 @@ export async function GET(req) {
     }
 
     const { searchParams } = new URL(req.url);
-    const status = searchParams.get("status");
+    const requested = searchParams.get("status");
+    const status = LOAN_STATUSES.includes(requested) ? requested : null;
 
     const loans = await prisma.loanApplication.findMany({
       where: {
@@ -430,7 +341,6 @@ export async function GET(req) {
           select: {
             id: true,
             type: true,
-            url: true,
             title: true,
           },
         },
@@ -450,7 +360,7 @@ export async function GET(req) {
 
     return NextResponse.json({
       loans: loans.map((loan) => ({
-        ...loan,
+        ...toCustomerLoan(loan),
         totalCollected: f2(
           loan.payments.reduce(
             (sum, payment) => sum + Number(payment.amount),

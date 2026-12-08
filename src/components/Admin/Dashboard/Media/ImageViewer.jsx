@@ -1,12 +1,12 @@
 // app/components/ImageViewer.js
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { X, Search } from "lucide-react";
-import { debounce } from "lodash";
+import { useDebounce } from "@/lib/useDebounce";
 
 export default function ImageViewer({
   onSelect = () => {},
@@ -22,38 +22,38 @@ export default function ImageViewer({
   const [searchQuery, setSearchQuery] = useState("");
   const imagesPerPage = 20;
 
-  // Debounced search handler
-  const debouncedFetchImages = useCallback(
-    debounce(async (query, pageNum) => {
+  // The search box is debounced so typing does not send a request per key.
+  const debouncedQuery = useDebounce(searchQuery, 300);
+
+  // Fetch images when the page or the (debounced) search changes.
+  useEffect(() => {
+    let active = true;
+    async function fetchImages() {
       setIsLoading(true);
       setError("");
       try {
         const response = await fetch(
-          `/api/upload?page=${pageNum}&limit=${imagesPerPage}&search=${encodeURIComponent(
-            query
-          )}`
+          `/api/upload?page=${page}&limit=${imagesPerPage}&search=${encodeURIComponent(debouncedQuery)}`
         );
+        const data = await response.json().catch(() => ({}));
+        if (!active) return;
         if (response.ok) {
-          const { images, total } = await response.json();
-          setImages(images);
-          setTotalPages(Math.ceil(total / imagesPerPage));
+          setImages(data.images || []);
+          setTotalPages(Math.max(1, Math.ceil((data.total || 0) / imagesPerPage)));
         } else {
-          const errorData = await response.json();
-          setError(errorData.error || "Failed to fetch images.");
+          setError(data.error || "Failed to fetch images.");
         }
       } catch (error) {
-        setError("Error fetching images: " + error.message);
+        if (active) setError("Error fetching images: " + error.message);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
-    }, 300),
-    []
-  );
-
-  // Fetch images when page or searchQuery changes
-  useEffect(() => {
-    debouncedFetchImages(searchQuery, page);
-  }, [searchQuery, page, debouncedFetchImages]);
+    }
+    fetchImages();
+    return () => {
+      active = false;
+    };
+  }, [debouncedQuery, page]);
 
   // Handle image selection
   const handleImageClick = (image) => {
@@ -123,9 +123,9 @@ export default function ImageViewer({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-[1000] p-4">
-      <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-4xl max-h-[80vh] overflow-y-auto">
+      <div className="bg-white dark:bg-gray-900 rounded-lg shadow-xl p-6 w-full max-w-4xl max-h-[80vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-4">
-          <h2 className="text-xl font-semibold text-gray-800">
+          <h2 className="text-xl font-semibold text-gray-800 dark:text-gray-200">
             Select{" "}
             {maxSelection === 1
               ? "Image"
@@ -137,19 +137,19 @@ export default function ImageViewer({
             onClick={handleClose}
             aria-label="Close"
           >
-            <X className="h-5 w-5 text-gray-500" />
+            <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />
           </Button>
         </div>
 
         <div className="mb-4">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400 dark:text-gray-500" />
             <Input
               type="text"
               value={searchQuery}
               onChange={handleSearchChange}
               placeholder="Search images by title or alt text"
-              className="pl-10 border-gray-300"
+              className="pl-10 border-gray-300 dark:border-gray-600"
             />
           </div>
         </div>
@@ -167,7 +167,7 @@ export default function ImageViewer({
             ))}
           </div>
         ) : images.length === 0 ? (
-          <p className="text-center text-gray-500 py-6">
+          <p className="text-center text-gray-500 dark:text-gray-400 py-6">
             {searchQuery
               ? "No images match your search."
               : "No images available."}
@@ -222,18 +222,18 @@ export default function ImageViewer({
                 variant="outline"
                 onClick={handlePreviousPage}
                 disabled={page === 1 || isLoading}
-                className="text-gray-600"
+                className="text-gray-600 dark:text-gray-400"
               >
                 Previous
               </Button>
-              <span className="text-sm text-gray-600">
+              <span className="text-sm text-gray-600 dark:text-gray-400">
                 Page {page} of {totalPages}
               </span>
               <Button
                 variant="outline"
                 onClick={handleNextPage}
                 disabled={page === totalPages || isLoading}
-                className="text-gray-600"
+                className="text-gray-600 dark:text-gray-400"
               >
                 Next
               </Button>
@@ -242,7 +242,7 @@ export default function ImageViewer({
               <Button
                 variant="outline"
                 onClick={handleClose}
-                className="text-gray-600"
+                className="text-gray-600 dark:text-gray-400"
                 aria-label="Cancel"
               >
                 Cancel

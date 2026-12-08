@@ -23,6 +23,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { SUPPORT_PHONE, SUPPORT_PHONE_DISPLAY } from "@/lib/site";
 
 import {
   ArrowLeft,
@@ -53,6 +54,44 @@ const dateFmt = (d) => {
   });
 };
 
+const dateTimeFmt = (d) =>
+  d
+    ? new Date(d).toLocaleString("en-BD", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "—";
+
+const LOAN_STATUS_LABEL = {
+  PENDING: "Submitted",
+  REVIEWING: "Under review",
+  APPROVED: "Approved",
+  DOWN_PAYMENT_PENDING: "Down payment due",
+  ACTIVE: "Active",
+  COMPLETED: "Completed",
+  REJECTED: "Not approved",
+  CANCELLED: "Cancelled",
+};
+
+const PAYMENT_TYPE_LABEL = {
+  DOWN_PAYMENT: "Down payment",
+  INSTALLMENT: "Installment",
+  LATE_FEE: "Late fee",
+  REFUND: "Reversed payment",
+  OTHER: "Other payment",
+};
+
+const INSTALLMENT_LABEL = {
+  UNPAID: "Unpaid",
+  PARTIAL: "Part paid",
+  PAID: "Paid",
+  OVERDUE: "Overdue",
+  WAIVED: "Waived",
+};
+
 const loanStatusVariant = {
   PENDING: "secondary",
   REVIEWING: "secondary",
@@ -65,7 +104,7 @@ const loanStatusVariant = {
 };
 
 const installmentClass = {
-  UNPAID: "bg-slate-100 text-slate-700",
+  UNPAID: "bg-gray-100 text-gray-700",
   PARTIAL: "bg-blue-100 text-blue-700",
   PAID: "bg-emerald-100 text-emerald-700",
   OVERDUE: "bg-red-100 text-red-700",
@@ -88,6 +127,32 @@ export default function UserLoanDetailsPage() {
   const [loan, setLoan] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+
+  const cancelLoan = async () => {
+    setCancelling(true);
+    setCancelError("");
+    try {
+      const res = await fetch(`/api/user/loans/${id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCancelError(data?.error || "We couldn't cancel this application.");
+        return;
+      }
+      setLoan((current) => ({ ...current, status: "CANCELLED", canCancel: false, installments: [] }));
+      setConfirmCancel(false);
+    } catch {
+      setCancelError("Network error. Please try again.");
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -121,7 +186,7 @@ export default function UserLoanDetailsPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50">
         <div className="flex items-center gap-2 text-muted-foreground">
           <Loader2 className="h-5 w-5 animate-spin" />
           Loading loan details...
@@ -139,7 +204,7 @@ export default function UserLoanDetailsPage() {
         </Alert>
 
         <Button asChild variant="outline" className="mt-4">
-          <Link href="/user/loans">
+          <Link href="/loans/details">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Loans
           </Link>
@@ -151,20 +216,81 @@ export default function UserLoanDetailsPage() {
   if (!loan) return null;
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-6">
+    <div className="min-h-screen bg-gray-50 px-4 py-6">
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="flex items-center justify-between gap-4">
           <Button asChild variant="outline">
-            <Link href="/user/loans">
+            <Link href="/loans/details">
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back
             </Link>
           </Button>
 
           <Badge variant={loanStatusVariant[loan.status] || "outline"}>
-            {loan.status}
+            {LOAN_STATUS_LABEL[loan.status] || loan.status}
           </Badge>
         </div>
+
+        {/* What the customer needs to do next */}
+        {loan.status === "DOWN_PAYMENT_PENDING" && (
+          <Alert className="border-orange-200 bg-orange-50 text-orange-900">
+            <Banknote className="h-4 w-4" />
+            <AlertDescription>
+              <p className="font-semibold">
+                Your application is approved. Pay the down payment of{" "}
+                {money(Number(loan.downPayment) - Number(loan.downPaymentPaid))} to start your plan.
+              </p>
+              {loan.downPaymentDueAt && (
+                <p className="mt-1 text-sm">
+                  Please pay by {dateTimeFmt(loan.downPaymentDueAt)}. The product is reserved for you until then;
+                  after that the application is cancelled automatically.
+                </p>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {["REJECTED", "CANCELLED"].includes(loan.status) && loan.cancelReason && (
+          <Alert variant="destructive">
+            <AlertCircle className="h-4 w-4" />
+            <AlertDescription>
+              {loan.status === "REJECTED" ? "Not approved" : "Cancelled"}: {loan.cancelReason}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {["DOWN_PAYMENT_PENDING", "ACTIVE"].includes(loan.status) && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ReceiptText className="h-5 w-5 text-blue-600" />
+                How to pay
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              {loan.paymentInstructions ? (
+                <p className="whitespace-pre-line">{loan.paymentInstructions}</p>
+              ) : (
+                <p>
+                  Pay at our shop, or call us and we will tell you where to send your payment by
+                  bKash, Nagad or bank transfer.
+                </p>
+              )}
+              <p className="text-muted-foreground">
+                Always mention your application ID{" "}
+                <span className="font-semibold text-foreground">
+                  #{String(loan.id).slice(-8).toUpperCase()}
+                </span>{" "}
+                when you pay. Your payment appears here once our team has recorded it.
+              </p>
+              <p>
+                <a href={`tel:${SUPPORT_PHONE}`} className="font-semibold text-blue-600 underline">
+                  Call {SUPPORT_PHONE_DISPLAY}
+                </a>
+              </p>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardContent className="p-5">
@@ -175,8 +301,7 @@ export default function UserLoanDetailsPage() {
                     src={loan.product.mainImage}
                     alt={loan.product.name}
                     fill
-                    className="object-cover"
-                  />
+                    className="object-cover" sizes="96px" />
                 </div>
               ) : (
                 <div className="flex h-28 w-28 items-center justify-center rounded-xl border bg-white">
@@ -289,6 +414,12 @@ export default function UserLoanDetailsPage() {
               <InfoRow label="Total Payable" value={money(loan.totalPayable)} />
               <InfoRow label="Applied At" value={dateFmt(loan.appliedAt)} />
               <InfoRow label="First Due Date" value={dateFmt(loan.firstDueDate)} />
+              {(loan.selectedSize || loan.selectedColor) && (
+                <InfoRow
+                  label="Variant"
+                  value={[loan.selectedSize, loan.selectedColor].filter(Boolean).join(" / ")}
+                />
+              )}
             </CardContent>
           </Card>
 
@@ -302,7 +433,7 @@ export default function UserLoanDetailsPage() {
             <CardContent>
               <InfoRow label="Name" value={loan.applicantName} />
               <InfoRow label="Address" value={loan.applicantAddress} />
-              <InfoRow label="NID" value={loan.nidNumber} />
+              <InfoRow label="NID (hidden for your security)" value={loan.nidNumber} />
               <InfoRow label="Monthly Income" value={money(loan.monthlyIncome)} />
               <InfoRow label="Job Type" value={loan.jobType} />
               <Separator className="my-3" />
@@ -348,10 +479,10 @@ export default function UserLoanDetailsPage() {
                         <span
                           className={`rounded-full px-2 py-1 text-xs font-semibold ${
                             installmentClass[item.status] ||
-                            "bg-slate-100 text-slate-700"
+                            "bg-gray-100 text-gray-700"
                           }`}
                         >
-                          {item.status}
+                          {INSTALLMENT_LABEL[item.status] || item.status}
                         </span>
                       </TableCell>
                     </TableRow>
@@ -378,8 +509,13 @@ export default function UserLoanDetailsPage() {
                   {loan.payments.map((payment) => (
                     <div key={payment.id} className="rounded-xl border p-3">
                       <div className="flex items-center justify-between">
-                        <p className="font-semibold">{payment.paymentType}</p>
-                        <p className="font-bold">{money(payment.amount)}</p>
+                        <p className="font-semibold">
+                          {PAYMENT_TYPE_LABEL[payment.paymentType] || payment.paymentType}
+                        </p>
+                        <p className={`font-bold ${payment.paymentType === "REFUND" ? "text-red-600" : ""}`}>
+                          {payment.paymentType === "REFUND" ? "−" : ""}
+                          {money(payment.amount)}
+                        </p>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
                         Paid At: {dateFmt(payment.paidAt)}
@@ -416,13 +552,12 @@ export default function UserLoanDetailsPage() {
                       rel="noreferrer"
                       className="group overflow-hidden rounded-xl border bg-white"
                     >
-                      <div className="relative h-32 w-full bg-slate-100">
+                      <div className="relative h-32 w-full bg-gray-100">
                         <Image
                           src={doc.url}
                           alt={doc.title || doc.type}
                           fill
-                          className="object-cover transition group-hover:scale-105"
-                        />
+                          className="object-cover transition group-hover:scale-105" sizes="240px" unoptimized />
                       </div>
                       <div className="p-2">
                         <p className="truncate text-xs font-semibold">
@@ -436,6 +571,43 @@ export default function UserLoanDetailsPage() {
             </CardContent>
           </Card>
         </div>
+
+        {loan.canCancel && (
+          <Card>
+            <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+              {confirmCancel ? (
+                <>
+                  <p className="text-sm font-medium">
+                    Cancel this EMI application? This cannot be undone.
+                  </p>
+                  <div className="flex gap-2">
+                    <Button variant="outline" onClick={() => setConfirmCancel(false)} disabled={cancelling}>
+                      Keep it
+                    </Button>
+                    <Button variant="destructive" onClick={cancelLoan} disabled={cancelling}>
+                      {cancelling && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Yes, cancel
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    Changed your mind? You can cancel until your first payment is recorded.
+                  </p>
+                  <Button variant="outline" onClick={() => setConfirmCancel(true)}>
+                    Cancel application
+                  </Button>
+                </>
+              )}
+            </CardContent>
+            {cancelError && (
+              <p role="alert" className="px-5 pb-4 text-sm text-red-600">
+                {cancelError}
+              </p>
+            )}
+          </Card>
+        )}
       </div>
     </div>
   );
